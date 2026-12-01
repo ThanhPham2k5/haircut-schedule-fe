@@ -56,9 +56,11 @@ export default function HomePage() {
         <section className="max-w-4xl mx-auto px-4 text-center space-y-5">
           <Badge variant="gold">Tiệm Tóc Quý Ông Cao Cấp</Badge>
 
-          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white uppercase font-sans">
-            Nghệ Thuật Cắt Tóc <br />
-            <span className="text-gold">Chuẩn Quý Ông Hiện Đại</span>
+          <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-snug sm:leading-relaxed text-white uppercase font-sans">
+            Nghệ Thuật Cắt Tóc
+            <span className="block mt-2 sm:mt-3 text-gold">
+              Chuẩn Quý Ông Hiện Đại
+            </span>
           </h1>
 
           <p className="text-sm sm:text-base text-slate-400 max-w-xl mx-auto leading-relaxed">
