@@ -5,34 +5,38 @@ export function normalizePhone(value: string): string {
   return value.replace(/[\s.\-()]/g, "");
 }
 
-const PHONE_REGEX = /^(0|\+84)\d{9}$/;
+// Quy tắc đồng bộ với BE (util/ValidationUtils.java). Sửa ở BE thì sửa cả ở đây.
+const BE_PHONE_REGEX = /^0[35789]\d{8}$/;
+const BE_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const phoneSchema = z
   .string()
   .trim()
   .min(1, "Vui lòng nhập số điện thoại")
-  .refine((v) => PHONE_REGEX.test(normalizePhone(v)), {
-    message: "Số điện thoại không hợp lệ (ví dụ: 0988 777 666)",
-  })
-  .transform(normalizePhone);
+  .transform(normalizePhone)
+  .refine((v) => BE_PHONE_REGEX.test(v), {
+    message: "Số điện thoại gồm 10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09",
+  });
 
 export const emailSchema = z
   .string()
   .trim()
   .min(1, "Vui lòng nhập email")
-  .email("Email không hợp lệ")
+  .max(255, "Email tối đa 255 ký tự")
+  .refine((v) => BE_EMAIL_REGEX.test(v), { message: "Email không hợp lệ" })
   .transform((v) => v.toLowerCase());
 
 export const fullNameSchema = z
   .string()
   .trim()
-  .min(2, "Họ tên phải có ít nhất 2 ký tự")
-  .max(80, "Họ tên tối đa 80 ký tự");
+  .min(3, "Họ tên phải có ít nhất 3 ký tự")
+  .max(100, "Họ tên tối đa 100 ký tự");
 
 export const passwordSchema = z
   .string()
-  .min(6, "Mật khẩu phải có tối thiểu 6 ký tự")
-  .max(72, "Mật khẩu tối đa 72 ký tự");
+  .trim()
+  .min(8, "Mật khẩu phải có từ 8 đến 32 ký tự")
+  .max(32, "Mật khẩu phải có từ 8 đến 32 ký tự");
 
 // ---------------- Auth ----------------
 export const loginSchema = z.object({
@@ -64,12 +68,20 @@ export const otpSchema = z.object({
 export const profileSchema = z.object({
   fullName: fullNameSchema,
   phone: phoneSchema,
-  specialty: z.string().trim().max(120, "Chuyên môn tối đa 120 ký tự").optional(),
+  specialty: z
+    .string()
+    .trim()
+    .max(120, "Chuyên môn tối đa 120 ký tự")
+    .optional(),
   bio: z.string().trim().max(500, "Giới thiệu tối đa 500 ký tự").optional(),
 });
 
 export const changePasswordSchema = z
   .object({
+    oldPassword: z
+      .string()
+      .min(1, "Vui lòng nhập mật khẩu cũ")
+      .max(255, "Mật khẩu cũ tối đa 255 ký tự"),
     newPassword: passwordSchema,
     confirmPassword: z.string().min(1, "Vui lòng nhập lại mật khẩu mới"),
   })
@@ -85,20 +97,32 @@ export const adminCreateUserSchema = z.object({
   email: emailSchema,
   phone: phoneSchema,
   password: passwordSchema,
-  specialty: z.string().trim().max(120, "Chuyên môn tối đa 120 ký tự").optional(),
+  specialty: z
+    .string()
+    .trim()
+    .max(120, "Chuyên môn tối đa 120 ký tự")
+    .optional(),
   bio: z.string().trim().max(500, "Giới thiệu tối đa 500 ký tự").optional(),
 });
 
 export const adminEditUserSchema = z.object({
   fullName: fullNameSchema,
   phone: phoneSchema,
-  specialty: z.string().trim().max(120, "Chuyên môn tối đa 120 ký tự").optional(),
+  specialty: z
+    .string()
+    .trim()
+    .max(120, "Chuyên môn tối đa 120 ký tự")
+    .optional(),
   bio: z.string().trim().max(500, "Giới thiệu tối đa 500 ký tự").optional(),
 });
 
 // ---------------- Admin: dịch vụ ----------------
 export const serviceFormSchema = z.object({
-  name: z.string().trim().min(2, "Tên dịch vụ tối thiểu 2 ký tự").max(100),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng nhập tên dịch vụ")
+    .max(100, "Tên dịch vụ tối đa 100 ký tự"),
   tagline: z.string().trim().max(120, "Mô tả ngắn tối đa 120 ký tự"),
   description: z.string().trim().max(500, "Chi tiết tối đa 500 ký tự"),
   price: z.coerce
@@ -126,13 +150,11 @@ export const bookingRequestSchema = z.object({
   notes: z.string().trim().max(500, "Ghi chú tối đa 500 ký tự").optional(),
 });
 
+// Admin chỉ sửa ngày, giờ và trạng thái (BE chưa hỗ trợ đổi thợ/dịch vụ/ghi chú, IN_PROGRESS)
 export const adminBookingEditSchema = z.object({
-  serviceId: z.string().min(1, "Vui lòng chọn dịch vụ"),
-  barberId: z.string().min(1, "Vui lòng chọn thợ"),
   date: dateString,
   time: timeString.min(1, "Vui lòng chọn khung giờ"),
-  status: z.enum(["pending", "confirmed", "in_progress", "completed", "cancelled"]),
-  notes: z.string().trim().max(500, "Ghi chú tối đa 500 ký tự").optional(),
+  status: z.enum(["pending", "confirmed", "completed", "cancelled"]),
 });
 
 // ---------------- Lịch làm việc thợ ----------------

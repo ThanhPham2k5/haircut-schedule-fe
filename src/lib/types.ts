@@ -50,6 +50,9 @@ export interface Booking {
   customerEmail: string;
   customerPhone: string;
   barberId: string;
+  barberName: string;
+  barberEmail: string;
+  barberPhone: string;
   services: BookingServiceItem[];
   /** Dịch vụ chính (đầu tiên) - tiện cho hiển thị / thống kê */
   serviceId: string;

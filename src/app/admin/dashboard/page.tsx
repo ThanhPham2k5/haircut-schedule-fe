@@ -12,18 +12,18 @@ import {
   Search,
   Plus,
   Edit2,
-  Trash2,
   CheckCircle,
-  Play,
   Check,
   Clock,
   Lock,
   Unlock,
   UserPlus,
+  CalendarDays,
 } from "lucide-react";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { EditBookingModal } from "@/components/EditBookingModal";
+import { BarberScheduleEditor } from "@/components/BarberScheduleEditor";
 import { useConfirm } from "@/components/useConfirm";
 import { AuthGuard } from "@/components/AuthGuard";
 import { UserAvatar } from "@/components/UserAvatar";
@@ -53,15 +53,12 @@ import {
   fetchServices,
   fetchProfilesByRole,
   setBookingStatus,
-  deleteBooking,
   createService,
   updateService,
   setServiceActive,
-  deleteService,
   updateProfile,
-  setProfileLocked,
   adminCreateUser,
-  adminDeleteUser,
+  setUserActive,
 } from "@/lib/data";
 import { formatVND, formatDateVN } from "@/lib/format";
 import type { Booking, BookingStatus, Service, User } from "@/lib/types";
@@ -77,7 +74,13 @@ import { useAsyncData } from "@/hooks/use-async-data";
 import { Pagination, usePagination } from "@/components/Pagination";
 import { FadeUp } from "@/components/FadeUp";
 
-type AdminTab = "analytics" | "bookings" | "barbers" | "services" | "customers";
+type AdminTab =
+  | "analytics"
+  | "bookings"
+  | "barbers"
+  | "schedules"
+  | "services"
+  | "customers";
 
 type RevPeriod = "today" | "7d" | "30d" | "all";
 type BarberSortKey = "revenue" | "appointments" | "name";
@@ -108,6 +111,17 @@ export default function AdminDashboardPage() {
     </AuthGuard>
   );
 }
+/** Đếm số booking theo từng trạng thái (dùng cho thống kê theo thợ). */
+function countByStatus(list: Booking[]) {
+  const counts = { pending: 0, confirmed: 0, completed: 0, cancelled: 0 };
+  for (const b of list) {
+    if (b.status === "pending") counts.pending += 1;
+    else if (b.status === "confirmed") counts.confirmed += 1;
+    else if (b.status === "completed") counts.completed += 1;
+    else if (b.status === "cancelled") counts.cancelled += 1;
+  }
+  return { ...counts, total: list.length };
+}
 
 function DashboardContent() {
   const [activeTab, setActiveTab] = useState<AdminTab>("analytics");
@@ -115,7 +129,7 @@ function DashboardContent() {
   const loadAll = useCallback(async () => {
     const [bookings, barbers, services, customers] = await Promise.all([
       fetchBookings(),
-      fetchBarbers(),
+      fetchProfilesByRole("barber"),
       fetchServices(),
       fetchProfilesByRole("customer"),
     ]);
@@ -125,8 +139,30 @@ function DashboardContent() {
     errorMessage: "Không tải được dữ liệu quản trị.",
   });
 
-  const bookings = useMemo<Booking[]>(() => data?.bookings ?? [], [data]);
   const barbers = useMemo<User[]>(() => data?.barbers ?? [], [data]);
+
+  // BE chỉ trả customerId và barberId trong lịch hẹn, nên ghép tên và liên hệ từ danh sách đã tải
+  const bookings = useMemo<Booking[]>(() => {
+    const customerById = new Map<string, User>(
+      (data?.customers ?? []).map((c) => [c.id, c]),
+    );
+    const barberById = new Map<string, User>(
+      (data?.barbers ?? []).map((b) => [b.id, b]),
+    );
+    return (data?.bookings ?? []).map((b) => {
+      const customer = customerById.get(b.customerId);
+      const barber = barberById.get(b.barberId);
+      return {
+        ...b,
+        customerName: customer?.name ?? b.customerName,
+        customerEmail: customer?.email ?? "",
+        customerPhone: customer?.phone ?? "",
+        barberName: barber?.name ?? "",
+        barberEmail: barber?.email ?? "",
+        barberPhone: barber?.phone ?? "",
+      };
+    });
+  }, [data]);
   const services = useMemo<Service[]>(() => data?.services ?? [], [data]);
   const users = useMemo<User[]>(() => data?.customers ?? [], [data]);
 
@@ -154,19 +190,15 @@ function DashboardContent() {
   const [uPhone, setUPhone] = useState("");
   const [uEmail, setUEmail] = useState("");
   const [uPassword, setUPassword] = useState("");
-  const [uSpecialty, setUSpecialty] = useState("");
-  const [uBio, setUBio] = useState("");
   const [userErrors, setUserErrors] = useState<FieldErrors>({});
 
   // Modal thêm/sửa dịch vụ
   const [isServiceModalOpen, setIsServiceModalOpen] = useState(false);
   const [editingService, setEditingService] = useState<Service | null>(null);
   const [srvName, setSrvName] = useState("");
-  const [srvTagline, setSrvTagline] = useState("");
   const [srvDesc, setSrvDesc] = useState("");
   const [srvPrice, setSrvPrice] = useState("180000");
   const [srvDuration, setSrvDuration] = useState("45");
-  const [srvPopular, setSrvPopular] = useState(false);
   const [srvErrors, setSrvErrors] = useState<FieldErrors>({});
 
   // Hộp xác nhận dùng chung cho khóa / tạm ngưng / xóa
@@ -201,7 +233,6 @@ function DashboardContent() {
 
   const analyticsData = useMemo(() => {
     const todayStr = format(new Date(), "yyyy-MM-dd");
-    const todayBookings = bookings.filter((b) => b.date === todayStr);
 
     // Chỉ tính các lượt đặt trong khoảng thời gian đã chọn
     const fromStr =
@@ -217,40 +248,47 @@ function DashboardContent() {
       ? bookings.filter((b) => b.date >= fromStr && b.date <= todayStr)
       : bookings;
 
-    const nonCancelled = scoped.filter((b) => b.status !== "cancelled");
-    const totalRev = nonCancelled.reduce((acc, b) => acc + b.price, 0);
+    // Doanh thu, số ca, AOV, thống kê theo dịch vụ: CHỈ tính booking completed
+    const completedAll = scoped.filter((b) => b.status === "completed");
+    const totalRev = completedAll.reduce((acc, b) => acc + b.price, 0);
 
-    const todayRev = todayBookings
-      .filter((b) => b.status !== "cancelled")
-      .reduce((acc, b) => acc + b.price, 0);
+    const completedToday = bookings.filter(
+      (b) => b.date === todayStr && b.status === "completed",
+    );
+    const todayRev = completedToday.reduce((acc, b) => acc + b.price, 0);
 
-    const completedBookings = scoped.filter((b) => b.status === "completed");
+    // Tỷ lệ hoàn thành = số ca completed / tổng số lượt trong khoảng đã chọn
     const completionRate =
       scoped.length > 0
-        ? Math.round((completedBookings.length / scoped.length) * 100)
+        ? Math.round((completedAll.length / scoped.length) * 100)
         : 0;
 
+    // Theo thợ: đếm TẤT CẢ trạng thái (kể cả đã huỷ), doanh thu chỉ tính completed
     const barberStats = barbers.map((barber) => {
-      const bBookings = nonCancelled.filter((b) => b.barberId === barber.id);
-      const bCompleted = bBookings.filter(
-        (b) => b.status === "completed",
-      ).length;
-      const bRev = bBookings.reduce((acc, b) => acc + b.price, 0);
+      const counts = countByStatus(
+        scoped.filter((b) => b.barberId === barber.id),
+      );
+      const bRev = completedAll
+        .filter((b) => b.barberId === barber.id)
+        .reduce((acc, b) => acc + b.price, 0);
       const percentage = totalRev > 0 ? Math.round((bRev / totalRev) * 100) : 0;
       return {
         barber,
-        totalAppointments: bBookings.length,
-        completedAppointments: bCompleted,
+        totalAppointments: counts.total,
+        pendingAppointments: counts.pending,
+        confirmedAppointments: counts.confirmed,
+        completedAppointments: counts.completed,
+        cancelledAppointments: counts.cancelled,
         revenue: bRev,
         percentage,
       };
     });
 
-    // Doanh thu theo dịch vụ: tính theo giá lúc đặt của từng dịch vụ trong phiếu
+    // Doanh thu theo dịch vụ: tính theo giá lúc đặt của từng dịch vụ trong ca completed
     const serviceStats = services.map((service) => {
       let count = 0;
       let sRev = 0;
-      nonCancelled.forEach((b) => {
+      completedAll.forEach((b) => {
         b.services.forEach((item) => {
           if (item.serviceId === service.id) {
             count += 1;
@@ -265,18 +303,17 @@ function DashboardContent() {
     return {
       todayRev,
       totalRev,
-      todayBookingsCount: todayBookings.length,
-      totalBookingsCount: scoped.length,
+      todayBookingsCount: completedToday.length,
+      totalBookingsCount: completedAll.length,
       completionRate,
       barberStats,
       serviceStats,
       averageOrderValue:
-        nonCancelled.length > 0
-          ? Math.round(totalRev / nonCancelled.length)
+        completedAll.length > 0
+          ? Math.round(totalRev / completedAll.length)
           : 0,
     };
   }, [bookings, barbers, services, revPeriod]);
-
   // Lọc + sắp xếp theo tìm kiếm, sau đó chia trang
   const barberRows = useMemo(() => {
     const q = normalizeSearch(barberQuery);
@@ -443,21 +480,6 @@ function DashboardContent() {
       "Không cập nhật được trạng thái.",
     );
 
-  const handleDeleteBooking = (id: string) => {
-    ask({
-      title: "Xóa lịch hẹn này?",
-      description: "Lịch hẹn sẽ bị xóa khỏi hệ thống và không thể khôi phục.",
-      confirmLabel: "Xóa lịch hẹn",
-      destructive: true,
-      onConfirm: () =>
-        void act(
-          () => deleteBooking(id),
-          "Đã xóa lịch hẹn",
-          "Không xóa được lịch hẹn.",
-        ),
-    });
-  };
-
   // === Tài khoản (thợ / khách) ===
   const openUserModal = (role: "barber" | "customer", editing: User | null) => {
     setUserModal({ open: true, role, editing });
@@ -465,8 +487,6 @@ function DashboardContent() {
     setUPhone(editing?.phone ?? "");
     setUEmail(editing?.email ?? "");
     setUPassword("");
-    setUSpecialty(editing?.specialty ?? "");
-    setUBio(editing?.bio ?? "");
     setUserErrors({});
   };
   const closeUserModal = () => setUserModal((m) => ({ ...m, open: false }));
@@ -485,8 +505,6 @@ function DashboardContent() {
       ? validate(adminEditUserSchema, {
           fullName: uName,
           phone: uPhone,
-          specialty: isBarber ? uSpecialty : undefined,
-          bio: isBarber ? uBio : undefined,
         })
       : validate(adminCreateUserSchema, {
           role,
@@ -494,8 +512,6 @@ function DashboardContent() {
           email: uEmail,
           phone: uPhone,
           password: uPassword,
-          specialty: isBarber ? uSpecialty : undefined,
-          bio: isBarber ? uBio : undefined,
         });
     setUserErrors(result.errors);
     if (!result.success) {
@@ -510,14 +526,10 @@ function DashboardContent() {
             const d = result.data as {
               fullName: string;
               phone: string;
-              specialty?: string;
-              bio?: string;
             };
             await updateProfile(editing.id, {
               fullName: d.fullName,
               phone: d.phone,
-              specialty: d.specialty,
-              bio: d.bio,
             });
           },
           isBarber
@@ -539,71 +551,14 @@ function DashboardContent() {
     if (ok) closeUserModal();
   };
 
-  const handleToggleLockUser = (u: User, label: string) => {
-    const next = !u.isLocked;
-    ask({
-      title: next
-        ? `Khóa tài khoản ${label} ${u.name}?`
-        : `Mở khóa tài khoản ${label} ${u.name}?`,
-      description: next
-        ? `Tài khoản sẽ không thể đăng nhập cho đến khi được mở khóa. Các lịch hẹn đang có vẫn được giữ nguyên.`
-        : `Tài khoản sẽ đăng nhập và sử dụng hệ thống bình thường trở lại.`,
-      confirmLabel: next ? "Khóa tài khoản" : "Mở khóa",
-      destructive: next,
-      onConfirm: () =>
-        void act(
-          () => setProfileLocked(u.id, next),
-          next
-            ? `Đã KHÓA tài khoản ${label} ${u.name}.`
-            : `Đã MỞ KHÓA tài khoản ${label} ${u.name}.`,
-          "Không đổi được trạng thái khóa.",
-        ),
-    });
-  };
-  const handleToggleLockBarber = (b: User) => handleToggleLockUser(b, "thợ");
-  const handleToggleLockCustomer = (c: User) =>
-    handleToggleLockUser(c, "khách");
-
-  const handleDeleteBarber = (b: User) => {
-    ask({
-      title: `Xóa vĩnh viễn thợ ${b.name}?`,
-      description:
-        "Tài khoản thợ sẽ bị xóa khỏi hệ thống và không thể khôi phục.",
-      confirmLabel: "Xóa thợ",
-      destructive: true,
-      onConfirm: () =>
-        void act(
-          () => adminDeleteUser(b.id),
-          "Đã xóa tài khoản thợ",
-          "Không xóa được tài khoản thợ.",
-        ),
-    });
-  };
-  const handleDeleteCustomer = (c: User) => {
-    ask({
-      title: `Xóa tài khoản khách ${c.name}?`,
-      description:
-        "Toàn bộ lịch hẹn của khách này cũng sẽ bị xóa. Hành động này không thể khôi phục.",
-      confirmLabel: "Xóa khách",
-      destructive: true,
-      onConfirm: () =>
-        void act(
-          () => adminDeleteUser(c.id),
-          "Đã xóa khách hàng khỏi danh bạ",
-          "Không xóa được khách hàng.",
-        ),
-    });
-  };
-
   // === Dịch vụ ===
+  // (BE chưa có tagline/popular: schema vẫn yêu cầu hai khóa này nên gửi giá trị mặc định)
   const handleOpenAddService = () => {
     setEditingService(null);
     setSrvName("");
-    setSrvTagline("");
     setSrvDesc("");
     setSrvPrice("180000");
     setSrvDuration("45");
-    setSrvPopular(false);
     setSrvErrors({});
     setIsServiceModalOpen(true);
   };
@@ -611,11 +566,9 @@ function DashboardContent() {
   const handleOpenEditService = (srv: Service) => {
     setEditingService(srv);
     setSrvName(srv.name);
-    setSrvTagline(srv.tagline);
     setSrvDesc(srv.description);
     setSrvPrice(srv.price.toString());
     setSrvDuration(srv.durationMinutes.toString());
-    setSrvPopular(srv.popular);
     setSrvErrors({});
     setIsServiceModalOpen(true);
   };
@@ -624,11 +577,11 @@ function DashboardContent() {
     e.preventDefault();
     const result = validate(serviceFormSchema, {
       name: srvName,
-      tagline: srvTagline,
+      tagline: "",
       description: srvDesc,
       price: srvPrice.trim() === "" ? "x" : srvPrice,
       durationMinutes: srvDuration.trim() === "" ? "x" : srvDuration,
-      popular: srvPopular,
+      popular: false,
     });
     setSrvErrors(result.errors);
     if (!result.success) {
@@ -674,18 +627,28 @@ function DashboardContent() {
     });
   };
 
-  const handleDeleteService = (srv: Service) => {
+  // Khóa tài khoản: đang khóa thì mở lại, đang mở thì khóa
+  const handleToggleLockUser = (u: User) => {
+    const unlocking = u.isLocked;
+    const roleLabel = u.role === "barber" ? "thợ" : "khách hàng";
     ask({
-      title: `Xóa dịch vụ "${srv.name}"?`,
-      description:
-        "Dịch vụ sẽ bị xóa khỏi hệ thống. Nếu gói này đã có lịch hẹn, hãy dùng Tạm ngưng thay vì xóa.",
-      confirmLabel: "Xóa dịch vụ",
-      destructive: true,
+      title: unlocking
+        ? `Mở khóa tài khoản "${u.name}"?`
+        : `Khóa tài khoản "${u.name}"?`,
+      description: unlocking
+        ? `${u.name} sẽ đăng nhập được trở lại.`
+        : `${u.name} (${roleLabel}) sẽ không đăng nhập được cho đến khi được mở khóa.`,
+      confirmLabel: unlocking ? "Mở khóa" : "Khóa tài khoản",
+      destructive: !unlocking,
       onConfirm: () =>
         void act(
-          () => deleteService(srv.id),
-          "Đã xóa dịch vụ",
-          "Không xóa được dịch vụ (có thể đã có lịch hẹn dùng gói này — hãy dùng Tạm ngưng).",
+          async () => {
+            await setUserActive(u.id, unlocking);
+          },
+          unlocking
+            ? `Đã mở khóa tài khoản "${u.name}".`
+            : `Đã khóa tài khoản "${u.name}".`,
+          "Không đổi được trạng thái tài khoản.",
         ),
     });
   };
@@ -732,6 +695,11 @@ function DashboardContent() {
               id: "barbers",
               label: `Đội Ngũ Thợ (${barbers.length})`,
               icon: Scissors,
+            },
+            {
+              id: "schedules",
+              label: "Lịch Làm Việc",
+              icon: CalendarDays,
             },
             {
               id: "services",
@@ -803,7 +771,7 @@ function DashboardContent() {
                   {formatVND(analyticsData.todayRev)}
                 </span>
                 <span className="text-[11px] text-slate-500 mt-0.5 block">
-                  {analyticsData.todayBookingsCount} lượt khách hôm nay
+                  {analyticsData.todayBookingsCount} ca hoàn thành hôm nay
                 </span>
               </div>
 
@@ -816,7 +784,7 @@ function DashboardContent() {
                   {formatVND(analyticsData.totalRev)}
                 </span>
                 <span className="text-[11px] text-slate-500 mt-0.5 block">
-                  Từ {analyticsData.totalBookingsCount} lượt đặt lịch
+                  Từ {analyticsData.totalBookingsCount} ca hoàn thành
                 </span>
               </div>
 
@@ -828,7 +796,7 @@ function DashboardContent() {
                   {formatVND(analyticsData.averageOrderValue)}
                 </span>
                 <span className="text-[11px] text-slate-500 mt-0.5 block">
-                  Trung bình mỗi lượt khách
+                  Trung bình mỗi ca hoàn thành
                 </span>
               </div>
 
@@ -910,7 +878,10 @@ function DashboardContent() {
                           </Badge>
                         )}
                         <span className="text-slate-400 font-normal">
-                          ({item.totalAppointments} ca •{" "}
+                          (Tổng {item.totalAppointments} ca •{" "}
+                          {item.cancelledAppointments} đã huỷ •{" "}
+                          {item.pendingAppointments} chờ xác nhận •{" "}
+                          {item.confirmedAppointments} đã nhận •{" "}
                           {item.completedAppointments} hoàn thành)
                         </span>
                       </div>
@@ -1127,12 +1098,6 @@ function DashboardContent() {
                         Đã xác nhận
                       </SelectItem>
                       <SelectItem
-                        value="in_progress"
-                        className="text-xs text-live"
-                      >
-                        Đang phục vụ
-                      </SelectItem>
-                      <SelectItem
                         value="completed"
                         className="text-xs text-info"
                       >
@@ -1172,9 +1137,11 @@ function DashboardContent() {
                             <span className="font-bold text-white text-sm">
                               {b.customerName}
                             </span>
-                            <span className="text-xs text-slate-400 font-mono">
-                              ({b.customerPhone})
-                            </span>
+                            {b.customerPhone && (
+                              <span className="text-xs text-slate-400 font-mono">
+                                ({b.customerPhone})
+                              </span>
+                            )}
                             <Badge
                               variant={getStatusBadgeVariant(b.status)}
                               className="text-[10px]"
@@ -1182,6 +1149,11 @@ function DashboardContent() {
                               {getStatusLabel(b.status)}
                             </Badge>
                           </div>
+                          {b.customerEmail && (
+                            <p className="text-xs text-slate-400 break-all">
+                              {b.customerEmail}
+                            </p>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                             <span className="font-semibold text-slate-200">
@@ -1199,16 +1171,10 @@ function DashboardContent() {
                             <span>
                               Thợ:{" "}
                               <strong className="text-slate-300">
-                                {barber?.name}
+                                {barber?.name ?? b.barberName}
                               </strong>
                             </span>
                           </div>
-
-                          {b.notes && (
-                            <p className="text-[11px] text-slate-400 italic">
-                              Ghi chú: &ldquo;{b.notes}&rdquo;
-                            </p>
-                          )}
                         </div>
 
                         {/* Các nút hành động quản trị */}
@@ -1227,19 +1193,6 @@ function DashboardContent() {
                           )}
 
                           {b.status === "confirmed" && (
-                            <Button
-                              size="sm"
-                              variant="gold"
-                              onClick={() =>
-                                handleUpdateStatus(b.id, "in_progress")
-                              }
-                              className="h-7 px-2 text-xs"
-                            >
-                              <Play className="h-3 w-3 mr-1" /> Phục vụ
-                            </Button>
-                          )}
-
-                          {b.status === "in_progress" && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -1262,16 +1215,6 @@ function DashboardContent() {
                             className="h-7 px-2 text-xs border-slate-700 hover:border-amber-400"
                           >
                             <Edit2 className="h-3 w-3 mr-1" /> Sửa
-                          </Button>
-
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleDeleteBooking(b.id)}
-                            className="h-7 w-7 p-0 text-slate-500 hover:text-bad"
-                            title="Xóa lịch hẹn"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
                         </div>
                       </div>
@@ -1351,13 +1294,13 @@ function DashboardContent() {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {barberTabPaging.pageItems.map((b) => {
-                const bBookings = bookings.filter(
-                  (bk) => bk.barberId === b.id && bk.status !== "cancelled",
-                );
-                const bCompleted = bBookings.filter(
-                  (bk) => bk.status === "completed",
-                ).length;
-                const bRev = bBookings.reduce((sum, bk) => sum + bk.price, 0);
+                // Tất cả ca của thợ, đếm theo từng trạng thái
+                const bAll = bookings.filter((bk) => bk.barberId === b.id);
+                const bCounts = countByStatus(bAll);
+                // Doanh thu chỉ tính booking completed
+                const bRev = bAll
+                  .filter((bk) => bk.status === "completed")
+                  .reduce((sum, bk) => sum + bk.price, 0);
 
                 return (
                   <div
@@ -1385,7 +1328,6 @@ function DashboardContent() {
                               </Badge>
                             )}
                           </div>
-                          <p className="text-xs text-gold">{b.specialty}</p>
                           <p className="text-[11px] text-slate-400 font-mono">
                             {b.phone}
                           </p>
@@ -1393,30 +1335,55 @@ function DashboardContent() {
                       </div>
                     </div>
 
-                    <p className="text-xs text-slate-400 leading-relaxed border-t border-slate-800 pt-2 line-clamp-2">
-                      {b.bio}
-                    </p>
-
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
-                      <div className="bg-slate-950 p-2 rounded-lg text-center border border-slate-800">
-                        <span className="text-[10px] text-slate-500 block">
-                          Đã hoàn thành
-                        </span>
-                        <span className="font-bold text-white text-xs">
-                          {bCompleted} ca
-                        </span>
-                      </div>
-                      <div className="bg-slate-950 p-2 rounded-lg text-center border border-slate-800">
-                        <span className="text-[10px] text-slate-500 block">
-                          Doanh thu tạo ra
-                        </span>
-                        <span className="font-bold text-ok font-mono text-xs">
-                          {formatVND(bRev)}
-                        </span>
-                      </div>
+                    {/* Số ca theo trạng thái: một khối gọn, mỗi dòng là một trạng thái */}
+                    <div className="rounded-xl bg-slate-950/60 border border-slate-800 px-3 py-2 space-y-1.5 text-xs">
+                      {[
+                        {
+                          label: "Hoàn thành",
+                          value: bCounts.completed,
+                          dot: "bg-info",
+                        },
+                        {
+                          label: "Đã nhận",
+                          value: bCounts.confirmed,
+                          dot: "bg-ok",
+                        },
+                        {
+                          label: "Chờ xác nhận",
+                          value: bCounts.pending,
+                          dot: "bg-gold",
+                        },
+                        {
+                          label: "Đã huỷ",
+                          value: bCounts.cancelled,
+                          dot: "bg-bad",
+                        },
+                      ].map((st) => (
+                        <div
+                          key={st.label}
+                          className="flex items-center justify-between"
+                        >
+                          <span className="flex items-center gap-2 text-slate-400">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${st.dot}`}
+                            />
+                            {st.label}
+                          </span>
+                          <span className="font-mono font-semibold text-slate-200">
+                            {st.value}
+                          </span>
+                        </div>
+                      ))}
                     </div>
 
-                    {/* HÀNH ĐỘNG: SỬA / KHÓA / XÓA THỢ */}
+                    <div className="flex items-center justify-between px-1 text-xs">
+                      <span className="text-slate-500">Doanh thu tạo ra</span>
+                      <span className="font-bold text-ok font-mono">
+                        {formatVND(bRev)}
+                      </span>
+                    </div>
+
+                    {/* HÀNH ĐỘNG: SỬA THỢ (khóa / xóa chưa được BE hỗ trợ) */}
                     <div className="flex items-center justify-between pt-2 border-t border-slate-800 gap-1.5">
                       <Button
                         variant="outline"
@@ -1427,39 +1394,22 @@ function DashboardContent() {
                         <Edit2 className="h-3 w-3 mr-1" />
                         Sửa
                       </Button>
-
                       <Button
-                        variant={b.isLocked ? "emerald" : "outline"}
+                        variant="outline"
                         size="sm"
-                        onClick={() => handleToggleLockBarber(b)}
-                        className={`h-7 text-xs flex-1 ${
+                        onClick={() => handleToggleLockUser(b)}
+                        className={`h-7 text-xs flex-1 border-slate-700 ${
                           b.isLocked
-                            ? "bg-emerald-600 text-[#fff]"
-                            : "border-slate-700 text-slate-300 hover:text-gold hover:border-amber-500/50"
+                            ? "text-ok hover:border-ok"
+                            : "text-bad hover:border-bad"
                         }`}
-                        title={
-                          b.isLocked ? "Mở khóa thợ" : "Khóa tài khoản thợ"
-                        }
                       >
                         {b.isLocked ? (
-                          <>
-                            <Unlock className="h-3 w-3 mr-1" /> Mở khóa
-                          </>
+                          <Unlock className="h-3 w-3 mr-1" />
                         ) : (
-                          <>
-                            <Lock className="h-3 w-3 mr-1" /> Khóa
-                          </>
+                          <Lock className="h-3 w-3 mr-1" />
                         )}
-                      </Button>
-
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteBarber(b)}
-                        className="h-7 w-7 p-0 text-slate-500 hover:text-bad hover:bg-rose-500/10"
-                        title="Xóa thợ"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {b.isLocked ? "Mở khóa" : "Khóa"}
                       </Button>
                     </div>
                   </div>
@@ -1489,6 +1439,12 @@ function DashboardContent() {
         {/* ======================================================== */}
         {/* TAB 4: QUẢN LÝ DỊCH VỤ & BẢNG GIÁ (THÊM / SỬA / KHÓA / XÓA) */}
         {/* ======================================================== */}
+        {activeTab === "schedules" && (
+          <FadeUp key="schedules" className="space-y-4">
+            <BarberScheduleEditor barbers={barbers} bookings={bookings} />
+          </FadeUp>
+        )}
+
         {activeTab === "services" && (
           <FadeUp key="services" className="space-y-4">
             <div className="flex items-center justify-between">
@@ -1558,11 +1514,6 @@ function DashboardContent() {
                         <span className="font-bold text-white text-sm">
                           {srv.name}
                         </span>
-                        {srv.popular && (
-                          <Badge variant="gold" className="text-[10px] py-0">
-                            Ưa chuộng
-                          </Badge>
-                        )}
                         {!srv.isActive && (
                           <Badge
                             variant="destructive"
@@ -1577,9 +1528,6 @@ function DashboardContent() {
                       </span>
                     </div>
 
-                    <p className="text-xs text-gold font-medium">
-                      {srv.tagline}
-                    </p>
                     <p className="text-xs text-slate-400 line-clamp-2">
                       {srv.description}
                     </p>
@@ -1619,16 +1567,6 @@ function DashboardContent() {
                           <Lock className="h-3 w-3 mr-1" /> Tạm ngưng
                         </>
                       )}
-                    </Button>
-
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleDeleteService(srv)}
-                      className="h-7 w-7 p-0 text-slate-500 hover:text-bad hover:bg-rose-500/10"
-                      title="Xóa dịch vụ"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -1772,7 +1710,7 @@ function DashboardContent() {
                       </span>
                     </div>
 
-                    {/* HÀNH ĐỘNG: SỬA / KHÓA / XÓA KHÁCH HÀNG */}
+                    {/* HÀNH ĐỘNG: SỬA KHÁCH (khóa / xóa chưa được BE hỗ trợ) */}
                     <div className="flex items-center gap-1.5 ml-auto">
                       <Button
                         variant="outline"
@@ -1783,39 +1721,22 @@ function DashboardContent() {
                         <Edit2 className="h-3 w-3 mr-1" />
                         Sửa
                       </Button>
-
                       <Button
-                        variant={cust.isLocked ? "emerald" : "outline"}
+                        variant="outline"
                         size="sm"
-                        onClick={() => handleToggleLockCustomer(cust)}
-                        className={`h-7 px-2.5 text-xs ${
+                        onClick={() => handleToggleLockUser(cust)}
+                        className={`h-7 px-2.5 text-xs border-slate-700 ${
                           cust.isLocked
-                            ? "bg-emerald-600 text-[#fff]"
-                            : "border-slate-700 text-slate-300 hover:text-gold"
+                            ? "text-ok hover:border-ok"
+                            : "text-bad hover:border-bad"
                         }`}
-                        title={
-                          cust.isLocked ? "Mở khóa tài khoản" : "Khóa tài khoản"
-                        }
                       >
                         {cust.isLocked ? (
-                          <>
-                            <Unlock className="h-3 w-3 mr-1" /> Mở
-                          </>
+                          <Unlock className="h-3 w-3 mr-1" />
                         ) : (
-                          <>
-                            <Lock className="h-3 w-3 mr-1" /> Khóa
-                          </>
+                          <Lock className="h-3 w-3 mr-1" />
                         )}
-                      </Button>
-
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteCustomer(cust)}
-                        className="h-7 w-7 p-0 text-slate-500 hover:text-bad hover:bg-rose-500/10"
-                        title="Xóa khách hàng"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {cust.isLocked ? "Mở khóa" : "Khóa"}
                       </Button>
                     </div>
                   </div>
@@ -1941,37 +1862,6 @@ function DashboardContent() {
               </div>
             )}
 
-            {isBarberModal && (
-              <>
-                <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">
-                    Chuyên môn / Kỹ năng nổi bật
-                  </Label>
-                  <Input
-                    value={uSpecialty}
-                    onChange={(e) => setUSpecialty(e.target.value)}
-                    placeholder="Ví dụ: Chuyên Fade & Tỉa tầng textured"
-                    className="h-8 text-xs bg-slate-800 border-slate-700"
-                  />
-                  <FieldError message={userErrors.specialty} />
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">
-                    Giới thiệu tay nghề
-                  </Label>
-                  <textarea
-                    value={uBio}
-                    onChange={(e) => setUBio(e.target.value)}
-                    rows={2}
-                    placeholder="Kinh nghiệm, giải thưởng, phong cách cắt..."
-                    className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-400"
-                  />
-                  <FieldError message={userErrors.bio} />
-                </div>
-              </>
-            )}
-
             <DialogFooter className="pt-2">
               <Button
                 type="button"
@@ -2024,19 +1914,6 @@ function DashboardContent() {
               <FieldError message={srvErrors.name} />
             </div>
 
-            <div className="space-y-1">
-              <Label className="text-xs text-slate-300">
-                Mô tả ngắn (Tagline)
-              </Label>
-              <Input
-                value={srvTagline}
-                onChange={(e) => setSrvTagline(e.target.value)}
-                placeholder="Ví dụ: Tạo độ bồng bềnh tự nhiên cho tóc"
-                className={`h-8 text-xs bg-slate-800 border-slate-700 ${errorRing(srvErrors.tagline)}`}
-              />
-              <FieldError message={srvErrors.tagline} />
-            </div>
-
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-xs text-slate-300">
@@ -2077,22 +1954,6 @@ function DashboardContent() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-400"
               />
               <FieldError message={srvErrors.description} />
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="checkbox"
-                id="popular"
-                checked={srvPopular}
-                onChange={(e) => setSrvPopular(e.target.checked)}
-                className="rounded border-slate-700 bg-slate-800 text-amber-500 focus:ring-amber-400"
-              />
-              <Label
-                htmlFor="popular"
-                className="text-xs text-slate-300 cursor-pointer"
-              >
-                Đánh dấu là gói dịch vụ &ldquo;Ưa chuộng&rdquo;
-              </Label>
             </div>
 
             <DialogFooter className="pt-2">

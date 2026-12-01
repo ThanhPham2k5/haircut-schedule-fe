@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -12,7 +13,6 @@ import {
   LogOut,
   Mail,
   Phone,
-  RotateCcw,
   Scissors,
   User as UserIcon,
 } from "lucide-react";
@@ -29,6 +29,7 @@ import { useAuth, ROLE_NAMES } from "@/providers/auth-provider";
 import { getErrorMessage, reportError } from "@/lib/errors";
 import { loginSchema, registerSchema } from "@/lib/schemas";
 import { validateWithToast, type FieldErrors } from "@/lib/validation";
+import { socialLoginUrl } from "@/lib/data";
 
 function getSafeRedirect(): string {
   if (typeof window === "undefined") return "/customer/booking";
@@ -41,7 +42,7 @@ function getSafeRedirect(): string {
 
 export default function CustomerAuthPage() {
   const router = useRouter();
-  const { user, loading, signIn, signUp, resendSignupOtp, signOut } = useAuth();
+  const { user, loading, signIn, signUp, signOut } = useAuth();
 
   const [mode, setMode] = useState<"login" | "register">("login");
   const [step, setStep] = useState<"form" | "check-email">("form");
@@ -59,7 +60,7 @@ export default function CustomerAuthPage() {
   const [regPassword, setRegPassword] = useState("");
   const [regRepassword, setRegRepassword] = useState("");
 
-  // Xác thực OTP
+  // Email đang chờ xác nhận qua liên kết
   const [otpEmail, setOtpEmail] = useState("");
 
   useEffect(() => {
@@ -117,12 +118,6 @@ export default function CustomerAuthPage() {
         setMode("register");
         setStep("check-email");
         toast.error(message);
-        try {
-          await resendSignupOtp(result.data.email);
-          toast.info("Đã gửi lại email xác nhận tới hộp thư của bạn.");
-        } catch (resendErr) {
-          reportError(resendErr, "Không gửi lại được mã xác thực.");
-        }
       } else {
         reportError(err, "Đăng nhập thất bại. Vui lòng thử lại.");
       }
@@ -131,7 +126,7 @@ export default function CustomerAuthPage() {
     }
   };
 
-  // Đăng ký bước 1: kiểm tra dữ liệu & gửi mã OTP qua email
+  // Đăng ký: kiểm tra dữ liệu rồi BE gửi email chứa liên kết xác nhận
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     const result = validateWithToast(
@@ -149,38 +144,20 @@ export default function CustomerAuthPage() {
 
     setSubmitting(true);
     try {
-      const { needsVerification } = await signUp({
+      const { email, message } = await signUp({
         fullName: result.data.fullName,
         email: result.data.email,
         phone: result.data.phone,
         password: result.data.password,
       });
-      if (needsVerification) {
-        setOtpEmail(result.data.email);
-        setStep("check-email");
-        toast.success("Đã gửi email xác nhận!", {
-          description:
-            "Vui lòng mở hộp thư (cả mục Spam) và nhấn vào liên kết.",
-        });
-      } else {
-        toast.success("Đăng ký thành công!");
-        router.push(getSafeRedirect());
-      }
+      setOtpEmail(email);
+      setStep("check-email");
+      toast.success("Đã gửi email xác nhận!", {
+        description:
+          message || "Vui lòng mở hộp thư (cả mục Spam) và nhấn vào liên kết.",
+      });
     } catch (err) {
       reportError(err, "Đăng ký thất bại. Vui lòng thử lại.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Gửi lại email xác thực
-  const handleResendEmail = async () => {
-    setSubmitting(true);
-    try {
-      await resendSignupOtp(otpEmail);
-      toast.success("Đã gửi lại email xác nhận!");
-    } catch (err) {
-      reportError(err, "Không gửi lại được email xác nhận.");
     } finally {
       setSubmitting(false);
     }
@@ -353,6 +330,50 @@ export default function CustomerAuthPage() {
                 </form>
               )}
 
+              {/* NÚT ĐĂNG NHẬP GOOGLE (chỉ tab đăng nhập) */}
+              {mode === "login" && (
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                    <span className="h-px flex-1 bg-slate-800" />
+                    hoặc
+                    <span className="h-px flex-1 bg-slate-800" />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full h-10 text-xs font-semibold"
+                    onClick={() => {
+                      try {
+                        sessionStorage.setItem(
+                          "post-login-redirect",
+                          getSafeRedirect(),
+                        );
+                      } catch {
+                        /* bỏ qua */
+                      }
+                      window.location.href = socialLoginUrl("google");
+                    }}
+                  >
+                    <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-[11px] font-bold text-slate-800">
+                      G
+                    </span>
+                    Tiếp tục với Google
+                  </Button>
+                </div>
+              )}
+
+              {/* QUÊN MẬT KHẨU */}
+              {mode === "login" && (
+                <div className="text-center pt-3">
+                  <Link
+                    href="/auth/forgot-password"
+                    className="text-xs text-slate-400 hover:text-gold"
+                  >
+                    Quên mật khẩu?
+                  </Link>
+                </div>
+              )}
+
               {/* TAB 2: ĐĂNG KÝ */}
               {mode === "register" && step === "form" && (
                 <form
@@ -474,33 +495,20 @@ export default function CustomerAuthPage() {
                       kiểm tra cả mục Spam.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={submitting}
-                      onClick={handleResendEmail}
-                      className="text-xs border-slate-700 flex-1 hover:border-amber-400"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                      Gửi lại email
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="gold"
-                      size="sm"
-                      className="text-xs flex-1"
-                      onClick={() => {
-                        setLoginEmail(otpEmail);
-                        setMode("login");
-                        setStep("form");
-                        setErrors({});
-                      }}
-                    >
-                      Đã xác nhận, đăng nhập
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    variant="gold"
+                    size="sm"
+                    className="text-xs w-full"
+                    onClick={() => {
+                      setLoginEmail(otpEmail);
+                      setMode("login");
+                      setStep("form");
+                      setErrors({});
+                    }}
+                  >
+                    Đã xác nhận, đăng nhập
+                  </Button>
                 </div>
               )}
             </div>

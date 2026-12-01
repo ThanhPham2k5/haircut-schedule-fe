@@ -4,7 +4,14 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { AlertCircle, ArrowLeft, ArrowRight, Lock, LogOut, Mail } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Lock,
+  LogOut,
+  Mail,
+} from "lucide-react";
 import { Footer } from "@/components/Footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,12 +63,20 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = validateWithToast(loginSchema, { email, password }, setErrors);
+    const result = validateWithToast(
+      loginSchema,
+      { email, password },
+      setErrors,
+    );
     if (!result.success) return;
 
     setSubmitting(true);
     try {
-      const signedIn = await signIn(result.data.email, result.data.password, props.role);
+      const signedIn = await signIn(
+        result.data.email,
+        result.data.password,
+        props.role,
+      );
       toast.success(props.welcome(signedIn.name));
       router.push(props.redirectTo);
     } catch (err) {
@@ -84,7 +99,9 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
               {props.icon}
             </div>
             <Badge variant="gold">{props.badge}</Badge>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{props.title}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              {props.title}
+            </h1>
             <p className="text-xs text-slate-400">{props.subtitle}</p>
           </div>
 
@@ -99,9 +116,13 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
               </div>
 
               <div className="space-y-1">
-                <h3 className="text-base font-bold text-white">Đang Có Phiên Đăng Nhập</h3>
+                <h3 className="text-base font-bold text-white">
+                  Đang Có Phiên Đăng Nhập
+                </h3>
                 <p className="text-xs text-slate-400">
-                  Tài khoản hiện tại: <strong className="text-white">{user.name}</strong> ({user.email})
+                  Tài khoản hiện tại:{" "}
+                  <strong className="text-white">{user.name}</strong> (
+                  {user.email})
                 </p>
               </div>
 
@@ -111,8 +132,14 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
 
               <div className="space-y-2 pt-2">
                 {user.role === props.role && (
-                  <Button variant="gold" asChild className="w-full text-xs font-semibold">
-                    <Link href={props.redirectTo}>{props.enterLabel} &rarr;</Link>
+                  <Button
+                    variant="gold"
+                    asChild
+                    className="w-full text-xs font-semibold"
+                  >
+                    <Link href={props.redirectTo}>
+                      {props.enterLabel} &rarr;
+                    </Link>
                   </Button>
                 )}
 
@@ -126,7 +153,11 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
                 </Button>
 
                 {user.role !== props.role && (
-                  <Button variant="outline" asChild className="w-full text-xs border-slate-700">
+                  <Button
+                    variant="outline"
+                    asChild
+                    className="w-full text-xs border-slate-700"
+                  >
                     <Link href="/">
                       <ArrowLeft className="h-3.5 w-3.5 mr-1" />
                       Quay về Trang Chủ
@@ -167,6 +198,15 @@ export function RoleLoginPage(props: RoleLoginPageProps) {
                     className={`h-10 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.password)}`}
                   />
                   <FieldError message={errors.password} />
+                </div>
+
+                <div className="text-center">
+                  <Link
+                    href="/auth/forgot-password"
+                    className="text-xs text-slate-400 hover:text-gold"
+                  >
+                    Quên mật khẩu?
+                  </Link>
                 </div>
 
                 <Button

@@ -93,7 +93,6 @@ function AppointmentsContent() {
             b.serviceName,
             ...(b.services ?? []).map((s) => s.name),
             barberById.get(b.barberId)?.name ?? "",
-            b.notes ?? "",
             getStatusLabel(b.status),
             shortBookingCode(b.id),
             b.date,
@@ -309,7 +308,6 @@ function AppointmentsContent() {
                   <SelectItem value="all">Tất cả trạng thái</SelectItem>
                   <SelectItem value="pending">Chờ xác nhận</SelectItem>
                   <SelectItem value="confirmed">Đã xác nhận</SelectItem>
-                  <SelectItem value="in_progress">Đang phục vụ</SelectItem>
                   <SelectItem value="completed">Đã hoàn thành</SelectItem>
                   <SelectItem value="cancelled">Đã hủy</SelectItem>
                 </SelectContent>

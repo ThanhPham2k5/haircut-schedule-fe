@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import React, { useEffect, useState } from "react";
@@ -21,16 +22,19 @@ import {
   Save,
   ShieldCheck,
   ArrowLeft,
-  Scissors,
 } from "lucide-react";
 import Link from "next/link";
 import { AuthGuard } from "@/components/AuthGuard";
 import { UserAvatar } from "@/components/UserAvatar";
 import { PasswordInput } from "@/components/PasswordInput";
+import { DeviceSessions } from "@/components/DeviceSessions";
 
 export default function ProfilePage() {
   return (
-    <AuthGuard allowedRoles={["customer", "barber", "admin"]} pageTitle="Hồ sơ cá nhân">
+    <AuthGuard
+      allowedRoles={["customer", "barber", "admin"]}
+      pageTitle="Hồ sơ cá nhân"
+    >
       <ProfileContent />
     </AuthGuard>
   );
@@ -42,10 +46,9 @@ function ProfileContent() {
   // Form states
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [oldPassword, setOldPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [specialty, setSpecialty] = useState("");
-  const [bio, setBio] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -53,8 +56,6 @@ function ProfileContent() {
     if (!user) return;
     setName(user.name);
     setPhone(user.phone);
-    setSpecialty(user.specialty ?? "");
-    setBio(user.bio ?? "");
   }, [user]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -64,12 +65,17 @@ function ProfileContent() {
     const profileResult = validate(profileSchema, {
       fullName: name,
       phone,
-      specialty: user.role === "barber" ? specialty : undefined,
-      bio: user.role === "barber" ? bio : undefined,
     });
-    const wantsPasswordChange = newPassword.length > 0 || confirmPassword.length > 0;
+    const wantsPasswordChange =
+      oldPassword.length > 0 ||
+      newPassword.length > 0 ||
+      confirmPassword.length > 0;
     const passwordResult = wantsPasswordChange
-      ? validate(changePasswordSchema, { newPassword, confirmPassword })
+      ? validate(changePasswordSchema, {
+          oldPassword,
+          newPassword,
+          confirmPassword,
+        })
       : null;
 
     const allErrors: FieldErrors = {
@@ -88,11 +94,13 @@ function ProfileContent() {
       await updateProfile({
         fullName: profileResult.data.fullName,
         phone: profileResult.data.phone,
-        specialty: profileResult.data.specialty,
-        bio: profileResult.data.bio,
       });
       if (passwordResult?.success) {
-        await changePassword(passwordResult.data.newPassword);
+        await changePassword(
+          passwordResult.data.oldPassword,
+          passwordResult.data.newPassword,
+        );
+        setOldPassword("");
         setNewPassword("");
         setConfirmPassword("");
       }
@@ -127,14 +135,19 @@ function ProfileContent() {
               </div>
             </div>
 
-            <Button variant="outline" size="sm" asChild className="text-xs border-slate-700">
+            <Button
+              variant="outline"
+              size="sm"
+              asChild
+              className="text-xs border-slate-700"
+            >
               <Link
                 href={
                   user.role === "admin"
                     ? "/admin/dashboard"
                     : user.role === "barber"
-                    ? "/barber/schedule"
-                    : "/customer/appointments"
+                      ? "/barber/schedule"
+                      : "/customer/appointments"
                 }
               >
                 <ArrowLeft className="h-3.5 w-3.5 mr-1" />
@@ -148,62 +161,68 @@ function ProfileContent() {
             <div className="flex items-center gap-4">
               <UserAvatar name={user.name} role={user.role} size="xl" />
               <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold text-white">{user.name}</span>
-                <Badge variant="gold" className="text-[10px]">
-                  {getRoleLabel()}
-                </Badge>
-              </div>
-              <p className="text-xs text-slate-400 font-mono">{user.email}</p>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-0.5">
-                <span
-                  className={`flex items-center gap-1 ${user.isEmailVerified ? "text-ok" : "text-gold"}`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {user.isEmailVerified ? "Email đã xác thực" : "Email chưa xác thực"}
-                </span>
-                <span>•</span>
-                <span>Tài khoản đang hoạt động</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-bold text-white">
+                    {user.name}
+                  </span>
+                  <Badge variant="gold" className="text-[10px]">
+                    {getRoleLabel()}
+                  </Badge>
+                </div>
+                <p className="text-xs text-slate-400 font-mono">{user.email}</p>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-0.5">
+                  <span
+                    className={`flex items-center gap-1 ${user.isEmailVerified ? "text-ok" : "text-gold"}`}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {user.isEmailVerified
+                      ? "Email đã xác thực"
+                      : "Email chưa xác thực"}
+                  </span>
+                  <span>•</span>
+                  <span>Tài khoản đang hoạt động</span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Form chỉnh sửa thông tin */}
-        <form onSubmit={handleSubmit} className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-4">
-          <h2 className="text-sm font-bold text-white border-b border-slate-800 pb-2">
-            Cập Nhật Thông Tin Tài Khoản
-          </h2>
+          {/* Form chỉnh sửa thông tin */}
+          <form
+            onSubmit={handleSubmit}
+            className="p-6 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-xl space-y-4"
+          >
+            <h2 className="text-sm font-bold text-white border-b border-slate-800 pb-2">
+              Cập Nhật Thông Tin Tài Khoản
+            </h2>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300 flex items-center gap-1.5">
-                <UserIcon className="h-3.5 w-3.5 text-gold" />
-                Họ và tên *
-              </Label>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.fullName)}`}
-              />
-              <FieldError message={errors.fullName} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300 flex items-center gap-1.5">
+                  <UserIcon className="h-3.5 w-3.5 text-gold" />
+                  Họ và tên *
+                </Label>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.fullName)}`}
+                />
+                <FieldError message={errors.fullName} />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300 flex items-center gap-1.5">
+                  <Phone className="h-3.5 w-3.5 text-gold" />
+                  Số điện thoại liên hệ *
+                </Label>
+                <Input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.phone)}`}
+                />
+                <FieldError message={errors.phone} />
+              </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300 flex items-center gap-1.5">
-                <Phone className="h-3.5 w-3.5 text-gold" />
-                Số điện thoại liên hệ *
-              </Label>
-              <Input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.phone)}`}
-              />
-              <FieldError message={errors.phone} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label className="text-xs text-slate-400 flex items-center gap-1.5">
                 <Mail className="h-3.5 w-3.5 text-slate-500" />
@@ -216,86 +235,74 @@ function ProfileContent() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300 flex items-center gap-1.5">
-                <Lock className="h-3.5 w-3.5 text-gold" />
-                Đổi mật khẩu mới (Bỏ trống nếu không đổi)
-              </Label>
-              <PasswordInput
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Nhập mật khẩu mới..."
-                className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.newPassword)}`}
-              />
-              <FieldError message={errors.newPassword} />
-            </div>
-          </div>
-
-          {newPassword.length > 0 && (
-            <div className="space-y-1.5 sm:w-1/2">
-              <Label className="text-xs text-slate-300 flex items-center gap-1.5">
-                <Lock className="h-3.5 w-3.5 text-gold" />
-                Nhập lại mật khẩu mới
-              </Label>
-              <PasswordInput
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                preventPaste={true}
-                placeholder="Nhập lại mật khẩu mới..."
-                className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.confirmPassword)}`}
-              />
-              <FieldError message={errors.confirmPassword} />
-            </div>
-          )}
-
-          {/* Dành riêng cho thợ cắt tóc */}
-          {user.role === "barber" && (
-            <div className="space-y-3 pt-2 border-t border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
               <div className="space-y-1.5">
                 <Label className="text-xs text-slate-300 flex items-center gap-1.5">
-                  <Scissors className="h-3.5 w-3.5 text-gold" />
-                  Kỹ năng chuyên môn
+                  <Lock className="h-3.5 w-3.5 text-gold" />
+                  Mật khẩu cũ (Bỏ trống nếu không đổi)
                 </Label>
-                <Input
-                  value={specialty}
-                  onChange={(e) => setSpecialty(e.target.value)}
-                  placeholder="Ví dụ: Chuyên Fade & Tỉa tầng textured"
-                  className="h-9 text-xs bg-slate-950 border-slate-800"
+                <PasswordInput
+                  autoComplete="current-password"
+                  value={oldPassword}
+                  onChange={(e) => setOldPassword(e.target.value)}
+                  placeholder="Nhập mật khẩu hiện tại..."
+                  className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.oldPassword)}`}
                 />
+                <FieldError message={errors.oldPassword} />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs text-slate-300">Giới thiệu tay nghề &amp; phong cách</Label>
-                <textarea
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  rows={3}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                <Label className="text-xs text-slate-300 flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-gold" />
+                  Mật khẩu mới
+                </Label>
+                <PasswordInput
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Nhập mật khẩu mới..."
+                  className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.newPassword)}`}
                 />
-                <FieldError message={errors.bio} />
+                <FieldError message={errors.newPassword} />
               </div>
             </div>
-          )}
 
-          <div className="flex justify-end pt-3 border-t border-slate-800">
-            <Button
-              type="submit"
-              variant="gold"
-              size="sm"
-              disabled={isSubmitting}
-              className="text-xs font-semibold gap-1.5"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {isSubmitting ? "Đang lưu..." : "Lưu Thông Tin Cá Nhân"}
-            </Button>
-          </div>
-        </form>
-      </main>
+            {newPassword.length > 0 && (
+              <div className="space-y-1.5 sm:w-1/2">
+                <Label className="text-xs text-slate-300 flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5 text-gold" />
+                  Nhập lại mật khẩu mới
+                </Label>
+                <PasswordInput
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  preventPaste={true}
+                  placeholder="Nhập lại mật khẩu mới..."
+                  className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.confirmPassword)}`}
+                />
+                <FieldError message={errors.confirmPassword} />
+              </div>
+            )}
 
-      <Footer />
-    </div>
-  </>
-);
+            <div className="flex justify-end pt-3 border-t border-slate-800">
+              <Button
+                type="submit"
+                variant="gold"
+                size="sm"
+                disabled={isSubmitting}
+                className="text-xs font-semibold gap-1.5"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {isSubmitting ? "Đang lưu..." : "Lưu Thông Tin Cá Nhân"}
+              </Button>
+            </div>
+          </form>
+          <DeviceSessions />
+        </main>
+
+        <Footer />
+      </div>
+    </>
+  );
 }

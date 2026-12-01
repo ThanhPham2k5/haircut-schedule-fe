@@ -1,12 +1,6 @@
 "use client";
 
-import React, {
-  useState,
-  useEffect,
-  useMemo,
-  useCallback,
-  useRef,
-} from "react";
+import React, { useState, useMemo, useCallback, useRef } from "react";
 import { FadeUp } from "@/components/FadeUp";
 import { Pagination, usePagination } from "@/components/Pagination";
 import { Navbar } from "@/components/Navbar";
@@ -23,23 +17,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { DateCalendar } from "@/components/DateCalendar";
 import type { ServiceCategory } from "@/lib/types";
-import { FieldError, errorRing } from "@/components/FieldError";
+import { fetchServices, fetchBarbers, createBooking } from "@/lib/data";
+import { fetchBarberFree, fetchBarberScheduleOrNull } from "@/lib/availability";
 import {
-  fetchServices,
-  fetchBarbers,
-  fetchBarberSchedule,
-  fetchBarberBusy,
-  createBooking,
-} from "@/lib/data";
+  activeShiftsOn,
+  checkStartTime,
+  gapsBetween,
+  minutesToTime,
+  timeToMinutes,
+} from "@/lib/slots";
 import {
   formatVND,
   formatDateVN,
-  getWeekdayVN,
   shortBookingCode,
   toDateKey,
 } from "@/lib/format";
-import { computeSlots, slotReasonLabel } from "@/lib/slots";
 import { bookingRequestSchema } from "@/lib/schemas";
 import { validateWithToast, type FieldErrors } from "@/lib/validation";
 import { reportError } from "@/lib/errors";
@@ -75,8 +69,8 @@ function normalizeText(value: string): string {
     .replace(/đ/g, "d");
 }
 
-type ServiceSort = "popular" | "price-asc" | "price-desc" | "duration";
-type BarberSort = "rating" | "reviews" | "name";
+type ServiceSort = "price-asc" | "price-desc" | "duration";
+type BarberSort = "name";
 
 const SERVICE_FILTERS: { value: ServiceCategory | "all"; label: string }[] = [
   { value: "all", label: "Tất cả" },
@@ -105,7 +99,6 @@ function BookingContent() {
     toDateKey(new Date()),
   );
   const [selectedTime, setSelectedTime] = useState<string>("");
-  const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const [createdBooking, setCreatedBooking] = useState<CreatedBooking | null>(
@@ -113,7 +106,7 @@ function BookingContent() {
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Dữ liệu từ Supabase
+  // Dữ liệu từ máy chủ GraphQL
   const loadServices = useCallback(
     () => fetchServices({ activeOnly: true }),
     [],
@@ -156,11 +149,11 @@ function BookingContent() {
   const [serviceCategory, setServiceCategory] = useState<
     ServiceCategory | "all"
   >("all");
-  const [serviceSort, setServiceSort] = useState<ServiceSort>("popular");
+  const [serviceSort, setServiceSort] = useState<ServiceSort>("price-asc");
 
   // Tìm kiếm & sắp xếp thợ (bước 2)
   const [barberQuery, setBarberQuery] = useState("");
-  const [barberSort, setBarberSort] = useState<BarberSort>("rating");
+  const [barberSort, setBarberSort] = useState<BarberSort>("name");
 
   const filteredServices = useMemo(() => {
     const q = normalizeText(serviceQuery.trim());
@@ -168,7 +161,7 @@ function BookingContent() {
       if (serviceCategory !== "all" && s.category !== serviceCategory)
         return false;
       if (!q) return true;
-      return normalizeText(`${s.name} ${s.tagline}`).includes(q);
+      return normalizeText(s.name).includes(q);
     });
     switch (serviceSort) {
       case "price-asc":
@@ -178,29 +171,14 @@ function BookingContent() {
       case "duration":
         return list.sort((a, b) => a.durationMinutes - b.durationMinutes);
       default:
-        // Gói "Ưa chuộng" lên trước, giữ thứ tự gốc cho phần còn lại
-        return list.sort((a, b) => Number(b.popular) - Number(a.popular));
+        return list;
     }
   }, [services, serviceQuery, serviceCategory, serviceSort]);
 
   const filteredBarbers = useMemo(() => {
     const q = normalizeText(barberQuery.trim());
-    const list = barbers.filter(
-      (b) => !q || normalizeText(`${b.name} ${b.specialty ?? ""}`).includes(q),
-    );
-    switch (barberSort) {
-      case "reviews":
-        return list.sort((a, b) => (b.reviewCount ?? 0) - (a.reviewCount ?? 0));
-      case "name":
-        return list.sort((a, b) => a.name.localeCompare(b.name, "vi"));
-      default:
-        return list.sort(
-          (a, b) =>
-            (b.rating ?? 0) - (a.rating ?? 0) ||
-            (b.reviewCount ?? 0) - (a.reviewCount ?? 0) ||
-            a.name.localeCompare(b.name, "vi"),
-        );
-    }
+    const list = barbers.filter((b) => !q || normalizeText(b.name).includes(q));
+    return list.sort((a, b) => a.name.localeCompare(b.name, "vi"));
   }, [barbers, barberQuery, barberSort]);
 
   // Phân trang: 6 mục mỗi trang cho dịch vụ và thợ
@@ -223,87 +201,76 @@ function BookingContent() {
   const resetServiceFilters = () => {
     setServiceQuery("");
     setServiceCategory("all");
-    setServiceSort("popular");
+    setServiceSort("price-asc");
   };
 
   // Không tự chọn dịch vụ: khách phải tự chọn, nút "Tiếp tục" sẽ bị disable cho tới khi chọn ít nhất 1
   // Không tự chọn thợ: khách tự bấm chọn, nút "Tiếp tục" bị khóa cho tới khi có thợ
 
-  // Lịch làm việc của thợ + các khoảng giờ đã bận trong ngày
+  // Ca làm việc của thợ: khách không đọc được (BE chỉ cho ADMIN và BARBER),
+  // nên nhận null và không báo lỗi. Khi đó ngày nghỉ được phát hiện khi khách chọn ngày.
   const loadSchedule = useCallback(
-    () => fetchBarberSchedule(selectedBarberId),
+    () => fetchBarberScheduleOrNull(selectedBarberId),
     [selectedBarberId],
   );
-  const { data: schedule = [], loading: scheduleLoading } = useAsyncData(
-    loadSchedule,
-    {
-      enabled: Boolean(selectedBarberId),
-      errorMessage: "Không tải được lịch làm việc của thợ.",
-    },
-  );
+  const { data: schedule } = useAsyncData(loadSchedule, {
+    enabled: Boolean(selectedBarberId),
+  });
 
-  const loadBusy = useCallback(
-    () => fetchBarberBusy(selectedBarberId, selectedDate),
+  // Khung trống của thợ trong ngày, do BE tính (đã trừ ca nghỉ, lịch đã đặt và đệm)
+  const loadFree = useCallback(
+    () => fetchBarberFree(selectedBarberId, selectedDate),
     [selectedBarberId, selectedDate],
   );
   const {
-    data: busy = [],
-    loading: busyLoading,
-    reload: reloadBusy,
-  } = useAsyncData(loadBusy, {
+    data: free = [],
+    loading: freeLoading,
+    reload: reloadFree,
+  } = useAsyncData(loadFree, {
     enabled: Boolean(selectedBarberId && selectedDate),
     errorMessage: "Không tải được khung giờ trống.",
   });
 
-  // Tính toán khung giờ khả dụng cho thợ, ngày và dịch vụ đã chọn
-  const timeSlots = useMemo(() => {
-    if (!selectedBarberId || selectedServices.length === 0) return [];
-    const [y, m, d] = selectedDate.split("-").map(Number);
-    const dayOfWeek = new Date(y, m - 1, d).getDay();
-    return computeSlots({
-      date: selectedDate,
+  // Ngày thợ nghỉ bị vô hiệu hoá trên lịch (chỉ khi đọc được ca)
+  const isDayOff = useCallback(
+    (dateKey: string) =>
+      schedule ? activeShiftsOn(schedule, dateKey).length === 0 : false,
+    [schedule],
+  );
+
+  // Khoảng bận hiển thị: các khoảng không trống nằm giữa khung trống đầu và cuối trong ngày
+  const busyDisplay = useMemo(() => gapsBetween(free), [free]);
+
+  // Kiểm tra giờ khách nhập theo đúng quy tắc BE
+  const timeCheck = useMemo(() => {
+    if (selectedServices.length === 0) {
+      return { ok: false as const, message: "Vui lòng chọn dịch vụ." };
+    }
+    if (!selectedTime) {
+      return { ok: false as const, message: "Vui lòng nhập giờ bắt đầu." };
+    }
+    return checkStartTime({
+      dateKey: selectedDate,
+      startTime: selectedTime,
       durationMinutes: totalDuration,
-      schedule: schedule.find((s) => s.dayOfWeek === dayOfWeek),
-      busy,
+      free,
     });
   }, [
-    selectedBarberId,
-    selectedServices,
-    totalDuration,
+    selectedServices.length,
+    selectedTime,
     selectedDate,
-    schedule,
-    busy,
+    totalDuration,
+    free,
   ]);
 
-  // Nếu giờ đã chọn không còn khả dụng khi đổi ngày / thợ / dịch vụ thì bỏ chọn
-  useEffect(() => {
-    if (!selectedTime) return;
-    const match = timeSlots.find((s) => s.time === selectedTime);
-    if (match && !match.available) setSelectedTime("");
-  }, [timeSlots, selectedTime]);
-
-  // 5 ngày gần nhất với định dạng dd/MM/yyyy và kèm cụ thể thứ trong tuần
-  const upcomingDates = useMemo(() => {
-    const list = [];
-    for (let i = 0; i < 5; i++) {
-      const d = addDays(new Date(), i);
-      const dayOfWeek = getWeekdayVN(d);
-      const dayName =
-        i === 0
-          ? `Hôm nay (${dayOfWeek})`
-          : i === 1
-            ? `Ngày mai (${dayOfWeek})`
-            : dayOfWeek;
-      list.push({
-        dateStr: toDateKey(d),
-        dayName,
-        dayFormattedVN: formatDateVN(d),
-      });
-    }
-    return list;
-  }, []);
+  const canProceed = timeCheck.ok && !freeLoading;
 
   const handleConfirm = async () => {
+    if (!timeCheck.ok) {
+      toast.error(timeCheck.message);
+      setStep(3);
+      return;
+    }
     if (selectedServices.length === 0 || !selectedBarber) {
       toast.error("Vui lòng chọn đủ dịch vụ, thợ và khung giờ");
       return;
@@ -315,7 +282,6 @@ function BookingContent() {
         barberId: selectedBarber.id,
         date: selectedDate,
         time: selectedTime,
-        notes,
       },
       setErrors,
     );
@@ -331,7 +297,6 @@ function BookingContent() {
         date: result.data.date,
         time: result.data.time,
         serviceIds: result.data.serviceIds,
-        notes: result.data.notes,
       });
       setCreatedBooking({
         id: bookingId,
@@ -350,7 +315,7 @@ function BookingContent() {
       if (/đặt trước|nghỉ|ngoài ca|đã qua/i.test(message)) {
         setSelectedTime("");
         setStep(3);
-        void reloadBusy();
+        void reloadFree();
       }
     } finally {
       setIsSubmitting(false);
@@ -447,7 +412,6 @@ function BookingContent() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="popular">Ưa chuộng trước</SelectItem>
                     <SelectItem value="price-asc">Giá: thấp → cao</SelectItem>
                     <SelectItem value="price-desc">Giá: cao → thấp</SelectItem>
                     <SelectItem value="duration">
@@ -520,18 +484,7 @@ function BookingContent() {
                           <h3 className="font-bold text-white text-sm">
                             {srv.name}
                           </h3>
-                          {srv.popular && (
-                            <Badge
-                              variant="gold"
-                              className="text-[10px] py-0 px-1.5"
-                            >
-                              Ưa chuộng
-                            </Badge>
-                          )}
                         </div>
-                        <p className="text-xs text-gold/90 font-medium mt-0.5">
-                          {srv.tagline}
-                        </p>
                       </div>
 
                       <div className="text-right">
@@ -619,7 +572,7 @@ function BookingContent() {
                 <Input
                   value={barberQuery}
                   onChange={(e) => setBarberQuery(e.target.value)}
-                  placeholder="Tìm theo tên hoặc chuyên môn..."
+                  placeholder="Tìm theo tên thợ..."
                   className="h-9 pl-9 text-xs bg-slate-950 border-slate-800"
                 />
               </div>
@@ -631,10 +584,6 @@ function BookingContent() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="rating">Đánh giá cao nhất</SelectItem>
-                  <SelectItem value="reviews">
-                    Nhiều lượt đánh giá nhất
-                  </SelectItem>
                   <SelectItem value="name">Tên A → Z</SelectItem>
                 </SelectContent>
               </Select>
@@ -686,10 +635,6 @@ function BookingContent() {
                       <UserAvatar name={b.name} role="barber" size="xl" />
                     </div>
                     <h3 className="font-bold text-white text-sm">{b.name}</h3>
-                    <p className="text-xs text-gold mt-0.5">{b.specialty}</p>
-                    <p className="text-xs text-slate-400 mt-2 line-clamp-2 leading-relaxed">
-                      {b.bio}
-                    </p>
                   </div>
                 );
               })}
@@ -735,137 +680,107 @@ function BookingContent() {
           <FadeUp key="step-3" className="space-y-6">
             <div className="text-center space-y-1">
               <h1 className="text-2xl font-bold text-white">
-                Bước 3: Chọn Ngày &amp; Khung Giờ
+                Bước 3: Chọn Ngày &amp; Giờ Hẹn
               </h1>
               <p className="text-xs text-slate-400">
-                Lịch trống của thợ{" "}
+                Lịch của thợ{" "}
                 <strong className="text-gold">{selectedBarber?.name}</strong>
               </p>
             </div>
 
             <div className="bg-slate-900/80 p-5 rounded-2xl border border-slate-800 space-y-5">
-              {/* Chọn Ngày Format dd/MM/yyyy */}
+              {/* Chọn ngày bằng lịch: ngày thợ nghỉ bị vô hiệu hoá */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs text-slate-300">
                     Chọn ngày hẹn:
                   </Label>
                   <span className="text-xs text-gold font-mono font-bold">
-                    Ngày đã chọn: {formatDateVN(selectedDate)}
+                    {formatDateVN(selectedDate)}
                   </span>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {upcomingDates.map((item) => {
-                    const isActive = selectedDate === item.dateStr;
-                    return (
-                      <button
-                        key={item.dateStr}
-                        type="button"
-                        onClick={() => {
-                          setSelectedDate(item.dateStr);
-                          setSelectedTime("");
-                        }}
-                        className={`p-2.5 rounded-xl border text-center transition-all ${
-                          isActive
-                            ? "bg-amber-500 text-neutral-950 font-bold border-amber-400 shadow-md"
-                            : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
-                        }`}
-                      >
-                        <span className="block text-xs font-semibold">
-                          {item.dayName}
-                        </span>
-                        <span className="block text-[11px] font-mono mt-0.5">
-                          {item.dayFormattedVN}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Chọn ngày khác (xa hơn 5 ngày tới, tối đa 90 ngày) */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
-                  <Label
-                    htmlFor="custom-date"
-                    className="text-xs text-slate-300 shrink-0"
-                  >
-                    Hoặc chọn ngày khác:
-                  </Label>
-                  <Input
-                    id="custom-date"
-                    type="date"
-                    min={toDateKey(new Date())}
-                    max={toDateKey(addDays(new Date(), 90))}
-                    value={selectedDate}
-                    onChange={(e) => {
-                      if (!e.target.value) return;
-                      setSelectedDate(e.target.value);
-                      setSelectedTime("");
-                    }}
-                    className="h-9 text-xs font-mono bg-slate-950 border-slate-800 sm:max-w-[200px]"
-                  />
-                  <span className="text-[11px] text-slate-500">
-                    Đặt trước tối đa 90 ngày
-                  </span>
-                </div>
+                <DateCalendar
+                  value={selectedDate}
+                  onChange={(key) => {
+                    setSelectedDate(key);
+                    setSelectedTime("");
+                  }}
+                  minDate={toDateKey(new Date())}
+                  maxDate={toDateKey(addDays(new Date(), 90))}
+                  isDisabled={isDayOff}
+                />
               </div>
 
-              {/* Khung giờ trực quan */}
+              {/* Tình trạng ngày đã chọn */}
               <div className="space-y-2 pt-2 border-t border-slate-800">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs text-slate-300">
-                    Khung giờ còn trống ngày {formatDateVN(selectedDate)}:
-                  </Label>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400">
-                    <span className="flex items-center gap-1">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
-                      Còn trống
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="h-2 w-2 rounded-full bg-slate-700"></span>
-                      Đã kín
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
-                  {(scheduleLoading || busyLoading) && (
-                    <p className="col-span-full text-xs text-slate-500 py-2">
-                      Đang tải khung giờ trống...
+                <Label className="text-xs text-slate-300">
+                  Tình trạng ngày {formatDateVN(selectedDate)}:
+                </Label>
+                {freeLoading ? (
+                  <p className="text-xs text-slate-500">
+                    Đang tải khung giờ...
+                  </p>
+                ) : free.length === 0 ? (
+                  <p className="text-xs text-bad">
+                    Thợ đang bận hoặc nghỉ ngày này, không còn khung trống.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-xs">
+                    <p>
+                      <span className="text-ok">Khung trống: </span>
+                      <span className="font-mono text-slate-200">
+                        {free.map((r) => `${r.start}–${r.end}`).join(", ")}
+                      </span>
                     </p>
-                  )}
-                  {timeSlots.map((slot) => {
-                    const isSelected = selectedTime === slot.time;
-                    const isAvailable = slot.available;
+                    <p>
+                      <span className="text-slate-400">
+                        Khung bận (đã có lịch, kể cả đệm 10 phút):{" "}
+                      </span>
+                      <span className="font-mono text-slate-400">
+                        {busyDisplay.length > 0
+                          ? busyDisplay
+                              .map((r) => `${r.start}–${r.end}`)
+                              .join(", ")
+                          : "không có"}
+                      </span>
+                    </p>
+                  </div>
+                )}
+              </div>
 
-                    return (
-                      <button
-                        key={slot.time}
-                        type="button"
-                        disabled={!isAvailable}
-                        onClick={() => setSelectedTime(slot.time)}
-                        className={`p-2.5 rounded-xl border text-center transition-all duration-150 ${
-                          isSelected
-                            ? "bg-amber-500 text-neutral-950 font-bold border-amber-400 shadow-md ring-2 ring-amber-400"
-                            : isAvailable
-                              ? "bg-slate-950 border-emerald-500/40 text-ok hover:bg-emerald-500/15 cursor-pointer font-medium"
-                              : "bg-slate-950/60 border-slate-800/60 text-slate-600 opacity-60 cursor-not-allowed"
-                        }`}
-                      >
-                        <span className="block text-xs font-mono">
-                          {slot.time}
-                        </span>
-                        <span className="block text-[9px] mt-0.5">
-                          {isSelected
-                            ? "Đã chọn"
-                            : isAvailable
-                              ? "Còn chỗ"
-                              : slotReasonLabel(slot.reason)}
-                        </span>
-                      </button>
-                    );
-                  })}
+              {/* Giờ bắt đầu nhập theo từng phút */}
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label
+                    htmlFor="start-time"
+                    className="text-xs text-slate-300"
+                  >
+                    Giờ bắt đầu (nhập theo phút):
+                  </Label>
+                  {timeCheck.ok && (
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      Kết thúc dự kiến:{" "}
+                      {minutesToTime(
+                        timeToMinutes(selectedTime) + totalDuration,
+                      )}{" "}
+                      ({totalDuration} phút)
+                    </span>
+                  )}
                 </div>
+                <Input
+                  id="start-time"
+                  type="time"
+                  step={60}
+                  value={selectedTime}
+                  disabled={freeLoading || free.length === 0}
+                  onChange={(e) => setSelectedTime(e.target.value)}
+                  className="h-10 w-full font-mono bg-slate-950 border-slate-800 sm:max-w-[200px]"
+                />
+                <p
+                  className={`text-xs ${timeCheck.ok ? "text-ok" : "text-bad"}`}
+                >
+                  {timeCheck.ok ? "Khung giờ hợp lệ." : timeCheck.message}
+                </p>
               </div>
             </div>
 
@@ -883,7 +798,7 @@ function BookingContent() {
               <Button
                 variant="gold"
                 size="sm"
-                disabled={!selectedTime}
+                disabled={!canProceed}
                 onClick={() => setStep(4)}
                 className="text-xs font-semibold gap-1.5"
               >
@@ -938,19 +853,6 @@ function BookingContent() {
                       Chỉnh sửa hồ sơ
                     </Link>
                   </p>
-                </div>
-
-                <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">
-                    Ghi chú về kiểu tóc / Yêu cầu riêng
-                  </Label>
-                  <Input
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Ví dụ: Cắt Fade thấp, tỉa mái layer..."
-                    className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.notes)}`}
-                  />
-                  <FieldError message={errors.notes} />
                 </div>
               </div>
 

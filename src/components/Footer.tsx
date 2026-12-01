@@ -18,8 +18,8 @@ export function Footer() {
               </span>
             </div>
             <p className="text-slate-400 leading-relaxed text-[11px]">
-              Tiệm tóc quý ông cao cấp với kỹ thuật cắt kéo và cạo mặt truyền thống.
-              Trải nghiệm thư giãn chỉn chu trong từng phút giây.
+              Tiệm tóc quý ông cao cấp với kỹ thuật cắt kéo và cạo mặt truyền
+              thống. Trải nghiệm thư giãn chỉn chu trong từng phút giây.
             </p>
             <div className="flex items-center gap-1.5 text-gold text-[11px]">
               <ShieldCheck className="h-4 w-4" />
@@ -70,8 +70,11 @@ export function Footer() {
         </div>
 
         <div className="mt-8 pt-4 border-t border-slate-900 flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-500 gap-2">
-          <p>&copy; {new Date().getFullYear()} Tiệm Tóc Quý Ông Vanguard &amp; Blade. Bảo lưu mọi quyền.</p>
-          <p>Hệ thống đặt lịch trực tuyến vận hành trên Supabase</p>
+          <p>
+            &copy; {new Date().getFullYear()} Tiệm Tóc Quý Ông Vanguard &amp;
+            Blade. Bảo lưu mọi quyền.
+          </p>
+          <p>Hệ thống đặt lịch trực tuyến</p>
         </div>
       </div>
     </footer>

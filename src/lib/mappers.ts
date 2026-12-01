@@ -4,188 +4,195 @@ import type {
   BookingStatus,
   BarberScheduleDay,
   Service,
-  ServiceCategory,
   User,
   UserRole,
 } from "./types";
 import { timeToMinutes, trimTime } from "./slots";
 
-// ----- Kiểu dòng thô trả về từ Supabase (snake_case) -----
-export interface ProfileRow {
+// ----- Kiểu dữ liệu trả về từ GraphQL của BE gốc (đúng tên field trong schema.graphqls) -----
+export type GqlUserRole = "ADMIN" | "CUSTOMER" | "BARBER";
+export type GqlBookingStatus =
+  | "PENDING"
+  | "CONFIRMED"
+  | "COMPLETED"
+  | "CANCELLED";
+
+export interface GqlUser {
   id: string;
-  full_name: string | null;
-  email: string | null;
-  phone: string | null;
-  role: UserRole;
-  specialty: string | null;
-  bio: string | null;
-  rating: number | null;
-  review_count: number | null;
-  is_locked: boolean | null;
-  email_verified: boolean | null;
-  created_at: string | null;
+  fullName: string;
+  email?: string | null;
+  phone?: string | null;
+  role: GqlUserRole;
+  isActive: boolean;
+  createdAt?: string | null;
 }
 
-export interface PublicBarberRow {
-  id: string;
-  full_name: string | null;
-  specialty: string | null;
-  bio: string | null;
-  rating: number | null;
-  review_count: number | null;
-  is_locked: boolean | null;
-}
-
-export interface ServiceRow {
+export interface GqlService {
   id: string;
   name: string;
-  tagline: string | null;
-  description: string | null;
-  price: number;
-  duration_minutes: number;
-  category: ServiceCategory | null;
-  icon_name: string | null;
-  popular: boolean | null;
-  is_active: boolean | null;
+  description?: string | null;
+  price: number | string;
+  durationMinutes: number;
+  isActive?: boolean | null;
 }
 
-export interface BookingRow {
+export interface GqlBookingService {
   id: string;
-  customer_id: string;
-  barber_id: string;
-  booking_date: string;
-  start_time: string;
-  end_time: string;
-  total_price: number;
-  status: BookingStatus;
-  notes: string | null;
-  created_at: string;
+  serviceId: string;
+  serviceName: string;
+  priceAtBooking: number | string;
 }
 
-export interface BookingServiceRow {
-  booking_id: string;
-  service_id: string;
-  price_at_booking: number;
-}
-
-export interface CustomerLiteRow {
+export interface GqlBooking {
   id: string;
-  full_name: string | null;
-  email: string | null;
-  phone: string | null;
+  customerId: string;
+  barberId: string;
+  bookingDate: string;
+  startTime: string;
+  endTime: string;
+  totalPrice: number | string;
+  status: GqlBookingStatus;
+  createdAt: string;
+  services: GqlBookingService[];
 }
 
-export interface ScheduleRow {
-  barber_id: string;
-  day_of_week: number;
-  start_time: string;
-  end_time: string;
-  is_off: boolean;
+export interface GqlBarberSchedule {
+  id: string;
+  barberId: string;
+  dateOfWeek: number;
+  startTime: string;
+  endTime: string;
+  isOff: boolean;
 }
 
-export const PROFILE_COLUMNS =
-  "id, full_name, email, phone, role, specialty, bio, rating, review_count, is_locked, email_verified, created_at";
+// ----- Chuyển đổi enum giữa FE (chữ thường) và BE (chữ hoa) -----
+const STATUS_FROM_GQL: Record<GqlBookingStatus, BookingStatus> = {
+  PENDING: "pending",
+  CONFIRMED: "confirmed",
+  COMPLETED: "completed",
+  CANCELLED: "cancelled",
+};
 
-export function mapProfile(row: ProfileRow): User {
+const STATUS_TO_GQL: Record<
+  Exclude<BookingStatus, "in_progress">,
+  GqlBookingStatus
+> = {
+  pending: "PENDING",
+  confirmed: "CONFIRMED",
+  completed: "COMPLETED",
+  cancelled: "CANCELLED",
+};
+
+const ROLE_FROM_GQL: Record<GqlUserRole, UserRole> = {
+  ADMIN: "admin",
+  BARBER: "barber",
+  CUSTOMER: "customer",
+};
+
+const ROLE_TO_GQL: Record<UserRole, GqlUserRole> = {
+  admin: "ADMIN",
+  barber: "BARBER",
+  customer: "CUSTOMER",
+};
+
+export const toGqlRole = (r: UserRole): GqlUserRole => ROLE_TO_GQL[r];
+
+/** BE: trạng thái không có "in_progress" nên hàm này trả về null cho giá trị đó. */
+export function toGqlStatus(s: BookingStatus): GqlBookingStatus | null {
+  return s === "in_progress" ? null : STATUS_TO_GQL[s];
+}
+
+/**
+ * Thứ trong tuần:
+ *  - BE: 0 = Thứ Hai ... 6 = Chủ nhật
+ *  - FE (giữ như cũ, theo Date.getDay()): 0 = Chủ nhật ... 6 = Thứ bảy
+ */
+export const beDayToFe = (beDay: number): number => (beDay + 1) % 7;
+export const feDayToBe = (feDay: number): number => (feDay + 6) % 7;
+
+// ----- Mapper -----
+export function mapUser(row: GqlUser): User {
   return {
-    id: row.id,
-    name: row.full_name ?? "",
+    id: String(row.id),
+    name: row.fullName,
     email: row.email ?? "",
     phone: row.phone ?? "",
-    role: row.role,
-    specialty: row.specialty ?? undefined,
-    bio: row.bio ?? undefined,
-    rating: row.rating ?? undefined,
-    reviewCount: row.review_count ?? undefined,
-    isEmailVerified: row.email_verified ?? false,
-    isLocked: row.is_locked ?? false,
-    createdAt: row.created_at ?? undefined,
+    role: ROLE_FROM_GQL[row.role],
+    isEmailVerified: true, // BE chỉ tạo tài khoản sau khi xác nhận email
+    isLocked: !row.isActive,
+    createdAt: row.createdAt ?? undefined,
   };
 }
 
-export function mapPublicBarber(row: PublicBarberRow): User {
+/** Thợ công khai: chỉ lấy các trường hiển thị, không giữ email/SĐT. */
+export function mapPublicBarber(row: GqlUser): User {
   return {
-    id: row.id,
-    name: row.full_name ?? "",
+    id: String(row.id),
+    name: row.fullName,
     email: "",
     phone: "",
     role: "barber",
-    specialty: row.specialty ?? undefined,
-    bio: row.bio ?? undefined,
-    rating: row.rating ?? undefined,
-    reviewCount: row.review_count ?? undefined,
-    isLocked: row.is_locked ?? false,
+    isLocked: !row.isActive,
   };
 }
 
-export function mapService(row: ServiceRow): Service {
+export function mapService(row: GqlService): Service {
   return {
-    id: row.id,
+    id: String(row.id),
     name: row.name,
-    tagline: row.tagline ?? "",
+    tagline: "", // BE chưa có (đã chốt: ẩn)
     description: row.description ?? "",
-    price: row.price,
-    durationMinutes: row.duration_minutes,
-    category: row.category ?? "haircut",
-    iconName: row.icon_name ?? "Scissors",
-    popular: row.popular ?? false,
-    isActive: row.is_active ?? true,
+    price: Number(row.price),
+    durationMinutes: row.durationMinutes,
+    category: "haircut", // BE chưa có (đã chốt: ẩn)
+    iconName: "Scissors", // BE chưa có (đã chốt: ẩn)
+    popular: false, // BE chưa có (đã chốt: ẩn)
+    isActive: row.isActive ?? true,
   };
 }
 
-export function mapSchedule(row: ScheduleRow): BarberScheduleDay {
+export function mapBooking(row: GqlBooking): Booking {
+  const services: BookingServiceItem[] = row.services.map((s) => ({
+    serviceId: String(s.serviceId),
+    name: s.serviceName,
+    priceAtBooking: Number(s.priceAtBooking),
+  }));
+  const start = trimTime(row.startTime);
+  const end = trimTime(row.endTime);
   return {
-    barberId: row.barber_id,
-    dayOfWeek: row.day_of_week,
-    startTime: trimTime(row.start_time),
-    endTime: trimTime(row.end_time),
-    isOff: row.is_off,
+    id: String(row.id),
+    customerId: String(row.customerId),
+    // BE gốc không trả tên/email/SĐT khách (đã chốt: không hiển thị)
+    customerName: "Khách hàng",
+    customerEmail: "",
+    customerPhone: "",
+    barberId: String(row.barberId),
+    barberName: "",
+    barberEmail: "",
+    barberPhone: "",
+    services,
+    serviceId: services[0]?.serviceId ?? "",
+    serviceName:
+      services.length > 0
+        ? services.map((s) => s.name).join(" + ")
+        : "Dịch vụ tóc",
+    date: row.bookingDate,
+    time: start,
+    endTime: end,
+    durationMinutes: timeToMinutes(end) - timeToMinutes(start),
+    price: Number(row.totalPrice),
+    status: STATUS_FROM_GQL[row.status],
+    notes: undefined, // BE gốc không có ghi chú (đã chốt: bỏ)
+    createdAt: row.createdAt,
   };
 }
 
-/** Ghép booking + booking_services + hồ sơ khách (join phía client). */
-export function assembleBookings(
-  bookings: BookingRow[],
-  items: BookingServiceRow[],
-  services: Service[],
-  customers: CustomerLiteRow[]
-): Booking[] {
-  const serviceName = new Map(services.map((s) => [s.id, s.name]));
-  const customerById = new Map(customers.map((c) => [c.id, c]));
-  const itemsByBooking = new Map<string, BookingServiceItem[]>();
-  for (const it of items) {
-    const list = itemsByBooking.get(it.booking_id) ?? [];
-    list.push({
-      serviceId: it.service_id,
-      name: serviceName.get(it.service_id) ?? "Dịch vụ tóc",
-      priceAtBooking: it.price_at_booking,
-    });
-    itemsByBooking.set(it.booking_id, list);
-  }
-
-  return bookings.map((b) => {
-    const list = itemsByBooking.get(b.id) ?? [];
-    const customer = customerById.get(b.customer_id);
-    const start = trimTime(b.start_time);
-    const end = trimTime(b.end_time);
-    return {
-      id: b.id,
-      customerId: b.customer_id,
-      customerName: customer?.full_name || "Khách hàng",
-      customerEmail: customer?.email ?? "",
-      customerPhone: customer?.phone ?? "",
-      barberId: b.barber_id,
-      services: list,
-      serviceId: list[0]?.serviceId ?? "",
-      serviceName: list.length > 0 ? list.map((s) => s.name).join(" + ") : "Dịch vụ tóc",
-      date: b.booking_date,
-      time: start,
-      endTime: end,
-      durationMinutes: timeToMinutes(end) - timeToMinutes(start),
-      price: b.total_price,
-      status: b.status,
-      notes: b.notes ?? undefined,
-      createdAt: b.created_at,
-    };
-  });
+export function mapSchedule(row: GqlBarberSchedule): BarberScheduleDay {
+  return {
+    barberId: String(row.barberId),
+    dayOfWeek: beDayToFe(row.dateOfWeek),
+    startTime: trimTime(row.startTime),
+    endTime: trimTime(row.endTime),
+    isOff: row.isOff,
+  };
 }
