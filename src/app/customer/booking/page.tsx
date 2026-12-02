@@ -18,7 +18,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { DateCalendar } from "@/components/DateCalendar";
-import type { ServiceCategory } from "@/lib/types";
 import { fetchServices, fetchBarbers, createBooking } from "@/lib/data";
 import { fetchBarberFree, fetchBarberScheduleOrNull } from "@/lib/availability";
 import {
@@ -71,14 +70,6 @@ function normalizeText(value: string): string {
 
 type ServiceSort = "price-asc" | "price-desc" | "duration";
 type BarberSort = "name";
-
-const SERVICE_FILTERS: { value: ServiceCategory | "all"; label: string }[] = [
-  { value: "all", label: "Tất cả" },
-  { value: "haircut", label: "Cắt tóc" },
-  { value: "beard", label: "Chăm sóc râu" },
-  { value: "combo", label: "Combo" },
-  { value: "treatment", label: "Chăm sóc tóc" },
-];
 
 export default function CustomerBookingPage() {
   return (
@@ -146,9 +137,6 @@ function BookingContent() {
 
   // Tìm kiếm & lọc dịch vụ (bước 1)
   const [serviceQuery, setServiceQuery] = useState("");
-  const [serviceCategory, setServiceCategory] = useState<
-    ServiceCategory | "all"
-  >("all");
   const [serviceSort, setServiceSort] = useState<ServiceSort>("price-asc");
 
   // Tìm kiếm & sắp xếp thợ (bước 2)
@@ -158,8 +146,6 @@ function BookingContent() {
   const filteredServices = useMemo(() => {
     const q = normalizeText(serviceQuery.trim());
     const list = services.filter((s) => {
-      if (serviceCategory !== "all" && s.category !== serviceCategory)
-        return false;
       if (!q) return true;
       return normalizeText(s.name).includes(q);
     });
@@ -173,7 +159,7 @@ function BookingContent() {
       default:
         return list;
     }
-  }, [services, serviceQuery, serviceCategory, serviceSort]);
+  }, [services, serviceQuery, serviceSort]);
 
   const filteredBarbers = useMemo(() => {
     const q = normalizeText(barberQuery.trim());
@@ -187,7 +173,7 @@ function BookingContent() {
   const servicePaging = usePagination(
     filteredServices,
     6,
-    [serviceQuery, serviceCategory, serviceSort].join("|"),
+    [serviceQuery, serviceSort].join("|"),
   );
   const barberPaging = usePagination(
     filteredBarbers,
@@ -200,7 +186,6 @@ function BookingContent() {
 
   const resetServiceFilters = () => {
     setServiceQuery("");
-    setServiceCategory("all");
     setServiceSort("price-asc");
   };
 
@@ -419,25 +404,6 @@ function BookingContent() {
                     </SelectItem>
                   </SelectContent>
                 </Select>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {SERVICE_FILTERS.map((f) => {
-                  const active = serviceCategory === f.value;
-                  return (
-                    <button
-                      key={f.value}
-                      type="button"
-                      onClick={() => setServiceCategory(f.value)}
-                      className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                        active
-                          ? "bg-amber-500 border-amber-400 text-neutral-950 font-semibold"
-                          : "bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  );
-                })}
               </div>
             </div>
 
@@ -733,9 +699,7 @@ function BookingContent() {
                       </span>
                     </p>
                     <p>
-                      <span className="text-slate-400">
-                        Khung bận (đã có lịch, kể cả đệm 10 phút):{" "}
-                      </span>
+                      <span className="text-slate-400">Khung bận: </span>
                       <span className="font-mono text-slate-400">
                         {busyDisplay.length > 0
                           ? busyDisplay

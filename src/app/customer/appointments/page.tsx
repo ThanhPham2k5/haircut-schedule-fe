@@ -36,6 +36,8 @@ import { reportError } from "@/lib/errors";
 import { useAsyncData } from "@/hooks/use-async-data";
 import { useAuth } from "@/providers/auth-provider";
 import { useConfirm } from "@/components/useConfirm";
+import { RescheduleBookingModal } from "@/components/RescheduleBookingModal";
+import type { Booking } from "@/lib/types";
 
 /** Viết thường, bỏ dấu tiếng Việt để tìm "cat toc" vẫn khớp "Cắt tóc" */
 function normalizeText(value: string): string {
@@ -44,6 +46,12 @@ function normalizeText(value: string): string {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/đ/g, "d");
+}
+
+/** Chỉ đổi lịch khi lịch đang chờ xác nhận và giờ bắt đầu chưa qua */
+function canRescheduleBooking(b: Booking): boolean {
+  if (b.status !== "pending") return false;
+  return new Date(`${b.date}T${b.time}:00`).getTime() > Date.now();
 }
 
 export default function CustomerAppointmentsPage() {
@@ -76,6 +84,9 @@ function AppointmentsContent() {
   const [timeFilter, setTimeFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Booking | null>(
+    null,
+  );
   const { ask, confirmDialog } = useConfirm();
 
   const barberById = useMemo(
@@ -401,7 +412,18 @@ function AppointmentsContent() {
                       </p>
                     </div>
 
-                    <div>
+                    <div className="flex flex-wrap gap-2">
+                      {canRescheduleBooking(b) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setRescheduleTarget(b)}
+                          className="h-8 px-3 text-xs border-slate-700 hover:text-gold hover:border-gold/50"
+                        >
+                          <Calendar className="h-3.5 w-3.5 mr-1" />
+                          Đổi lịch
+                        </Button>
+                      )}
                       {canCancel && (
                         <Button
                           variant="outline"
@@ -440,6 +462,14 @@ function AppointmentsContent() {
       </main>
 
       <Footer />
+      {rescheduleTarget && (
+        <RescheduleBookingModal
+          booking={rescheduleTarget}
+          barberName={barberById.get(rescheduleTarget.barberId)?.name}
+          onClose={() => setRescheduleTarget(null)}
+          onSuccess={() => void reload()}
+        />
+      )}
       {confirmDialog}
     </div>
   );

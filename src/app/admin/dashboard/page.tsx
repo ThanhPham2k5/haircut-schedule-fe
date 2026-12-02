@@ -1824,7 +1824,7 @@ function DashboardContent() {
                 <Input
                   value={uPhone}
                   onChange={(e) => setUPhone(e.target.value)}
-                  placeholder="09xx xxx xxx"
+                  placeholder="Ví dụ: 0912345678"
                   className={`h-8 text-xs bg-slate-800 border-slate-700 ${errorRing(userErrors.phone)}`}
                 />
                 <FieldError message={userErrors.phone} />
@@ -1855,7 +1855,7 @@ function DashboardContent() {
                   autoComplete="new-password"
                   value={uPassword}
                   onChange={(e) => setUPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
+                  placeholder="Từ 8 đến 32 ký tự"
                   className={`h-8 text-xs bg-slate-800 border-slate-700 ${errorRing(userErrors.password)}`}
                 />
                 <FieldError message={userErrors.password} />
@@ -1950,7 +1950,7 @@ function DashboardContent() {
                 value={srvDesc}
                 onChange={(e) => setSrvDesc(e.target.value)}
                 rows={2}
-                placeholder="Các bước chăm sóc trong gói..."
+                placeholder="Các bước chăm sóc trong gói (tối đa 500 ký tự)..."
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-400"
               />
               <FieldError message={srvErrors.description} />

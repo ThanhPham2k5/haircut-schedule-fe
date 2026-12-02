@@ -260,7 +260,7 @@ function ProfileContent() {
                   autoComplete="new-password"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Nhập mật khẩu mới..."
+                  placeholder="Từ 8 đến 32 ký tự..."
                   className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.newPassword)}`}
                 />
                 <FieldError message={errors.newPassword} />

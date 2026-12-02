@@ -320,10 +320,10 @@ function ScheduleContent() {
                 disabled={working}
                 onClick={() =>
                   ask({
-                    title: "Hủy ca này?",
+                    title: "Hủy đơn này?",
                     description:
                       "Dùng khi khách không đến hoặc không thể cắt. Khung giờ sẽ được mở lại.",
-                    confirmLabel: "Hủy ca",
+                    confirmLabel: "Hủy đơn",
                     cancelLabel: "Quay lại",
                     destructive: true,
                     onConfirm: () =>
@@ -331,10 +331,10 @@ function ScheduleContent() {
                   })
                 }
                 className="h-7 px-2.5 text-xs border-slate-700 text-slate-300 hover:text-bad hover:border-bad"
-                title="Khách không đến / Hủy ca"
+                title="Khách không đến / Hủy đơn"
               >
                 <XCircle className="h-3.5 w-3.5 mr-1" />
-                Hủy ca
+                Hủy đơn
               </Button>
             )}
           </div>

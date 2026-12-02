@@ -422,7 +422,7 @@ export default function CustomerAuthPage() {
                       autoComplete="tel"
                       value={regPhone}
                       onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="09xx xxx xxx"
+                      placeholder="Ví dụ: 0912345678"
                       className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.phone)}`}
                     />
                     <FieldError message={errors.phone} />
@@ -438,7 +438,7 @@ export default function CustomerAuthPage() {
                         autoComplete="new-password"
                         value={regPassword}
                         onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Tối thiểu 6 ký tự"
+                        placeholder="Từ 8 đến 32 ký tự"
                         preventCopy={true}
                         className={`h-9 text-xs bg-slate-950 border-slate-800 ${errorRing(errors.password)}`}
                       />
